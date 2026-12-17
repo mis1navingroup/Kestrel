@@ -1,0 +1,36 @@
+{
+  "name": "kestrel-desk-app",
+  "productName": "Kestrel Desk",
+  "version": "1.0.0",
+  "description": "Kestrel Desk helpdesk for Windows",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "6.6.2"
+  },
+  "devDependencies": {
+    "electron": "37.2.0",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "com.navingroup.kestreldesk",
+    "productName": "Kestrel Desk",
+    "files": ["main.js", "build/icon.ico"],
+    "win": { "target": "nsis", "icon": "build/icon.ico" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Kestrel Desk",
+      "artifactName": "Kestrel-Desk-Setup.${ext}"
+    },
+    "publish": { "provider": "github", "owner": "mis1navingroup", "repo": "Kestrel" }
+  }
+}

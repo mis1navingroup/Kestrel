@@ -8,3 +8,6 @@ tsconfig.tsbuildinfo
 logs/
 set-password.mjs
 test-composio.mjs
+
+.vercel
+desktop/dist
