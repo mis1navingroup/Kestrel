@@ -6,7 +6,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { api, useApi, Icon, ago, type Any } from "@/components/kit";
 import { NewTicketForm, ContactForm, CompanyForm, NewAgentForm } from "@/components/forms";
 
-const APP_DOWNLOAD = "https://github.com/mis1navingroup/Kestrel/releases/latest/download/Kestrel-Desk-Setup.exe";
+const RELEASES = "https://github.com/mis1navingroup/Kestrel/releases/latest/download/";
+const appDownload = () => RELEASES + (/Mac/i.test(navigator.userAgent) ? "Kestrel-Desk.dmg" : "Kestrel-Desk-Setup.exe");
 
 const NOTIF_ICON: Record<string, string> = {
   new_ticket: "tickets", customer_reply: "mail", reopened: "refresh", agent_reply: "respond", note: "file",
@@ -204,7 +205,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <button className="btn" onClick={newMenu} aria-haspopup="menu"><Icon name="plus" /><span className="hide-sm">New</span><Icon name="down" /></button>
             <span className="sep hide-sm" />
             <button className="btn" onClick={() => setModal(<SearchBox />)} aria-label="Search"><Icon name="search" /><span className="hide-sm">Search</span></button>
-            {inApp ? null : <a className="icon-btn hide-sm" href={APP_DOWNLOAD} title="Download the Kestrel Desk app for Windows" aria-label="Download the Kestrel Desk app"><Icon name="download" /></a>}
+            {inApp ? null : <a className="icon-btn hide-sm" href={RELEASES + "Kestrel-Desk-Setup.exe"} onClick={(e) => { e.currentTarget.href = appDownload(); }} title="Download the Kestrel Desk app" aria-label="Download the Kestrel Desk app"><Icon name="download" /></a>}
             <button className="icon-btn" onClick={bellMenu} aria-label={`Notifications${notif.data?.unread ? ` (${notif.data.unread} unread)` : ""}`}>
               <Icon name="bell" />{notif.data?.unread ? <span className="count">{notif.data.unread > 99 ? "99+" : notif.data.unread}</span> : null}
             </button>

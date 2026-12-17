@@ -4,6 +4,7 @@ const { app, BrowserWindow, shell, dialog } = require("electron");
 const { autoUpdater } = require("electron-updater");
 
 const URL = process.env.KESTREL_URL || "https://kestrel-helpdesk.vercel.app";
+const DMG = "https://github.com/mis1navingroup/Kestrel/releases/latest/download/Kestrel-Desk.dmg";
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.setAppUserModelId("com.navingroup.kestreldesk"); // Windows desktop notifications need this
@@ -33,9 +34,12 @@ app.whenReady().then(() => {
   autoUpdater.on("update-available", async (info) => {
     const { response } = await dialog.showMessageBox(win, {
       type: "info", buttons: ["Install update", "Later"], defaultId: 0, cancelId: 1,
-      title: "Update available", message: `Kestrel Desk ${info.version} is available.`, detail: "It downloads in the background, then the app restarts to finish.",
+      title: "Update available", message: `Kestrel Desk ${info.version} is available.`, detail: process.platform === "darwin" ? "The new installer downloads; open it and drag Kestrel Desk into Applications." : "It downloads in the background, then the app restarts to finish.",
     });
-    if (response === 0) autoUpdater.downloadUpdate();
+    if (response !== 0) return;
+    // Mac: one-click install needs a paid Apple signature, so download the new .dmg instead.
+    if (process.platform === "darwin") shell.openExternal(DMG);
+    else autoUpdater.downloadUpdate();
   });
   autoUpdater.on("update-downloaded", () => autoUpdater.quitAndInstall());
   autoUpdater.on("error", (e) => console.error("update check failed:", e?.message ?? e));
