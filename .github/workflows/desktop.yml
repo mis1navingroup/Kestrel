@@ -30,7 +30,7 @@ jobs:
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
   mac:
     if: github.event_name == 'push' || inputs.platform != 'windows'
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
     defaults: { run: { working-directory: desktop } }
     steps:
