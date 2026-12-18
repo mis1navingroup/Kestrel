@@ -5,8 +5,8 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { composioExecute } from "@/lib/composio";
 import { allInboxes, type Inbox } from "@/lib/inbox";
-import { isBlocked, closesThread, type OrgSettings } from "@/lib/tickets";
-import { createTicket, notifyTicket } from "@/lib/ticket-service";
+import { isBlocked, closesThread, dueDates, type OrgSettings } from "@/lib/tickets";
+import { createTicket, notifyTicket, slaPolicy } from "@/lib/ticket-service";
 import { headerValue, replyRefs, freshdeskRef, orderNumbers, messageBody, splitQuote, quoteDate, quoteSender, cleanBody, gmailAttachments } from "@/lib/ingest-text";
 
 type GmailMessage = {
@@ -222,7 +222,7 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
 
     if (ticketId) {
       const { data: ticket } = await db
-        .from("tickets").select("id, ticket_number, subject, status, assignee_id, first_responded_at, external_ref, order_numbers, last_customer_msg_at, thread_closed_at").eq("id", ticketId).single();
+        .from("tickets").select("id, ticket_number, subject, status, assignee_id, first_responded_at, external_ref, order_numbers, last_customer_msg_at, thread_closed_at, channel, priority, resolution_due_at").eq("id", ticketId).single();
       if (!ticket) continue;
       let reopened = false;
       const patch: Record<string, unknown> = {
@@ -251,6 +251,10 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
         if (ticket.status === "resolved" || ticket.status === "closed") {
           reopened = true;
           Object.assign(patch, { status: "open", reopened_at: sentAt, resolved_at: null, closed_at: null });
+          if (ticket.channel === "outbound_email" && !ticket.resolution_due_at) { // an email we started: the clock starts with their answer
+            const policy = await slaPolicy(db, ticket.priority, org);
+            if (policy) patch.resolution_due_at = dueDates(sentAt, policy).resolution_due_at;
+          }
           await db.from("ticket_events").insert({ ticket_id: ticket.id, event_type: "reopen", detail: { reason: "customer_reply" }, created_at: sentAt });
         } else if (ticket.status === "pending") patch.status = "open";
       }

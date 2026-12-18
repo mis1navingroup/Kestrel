@@ -15,7 +15,7 @@ export const POST = route(async (req, ctx) => {
     subject: text(b.subject, "Subject", { required: true, max: 250 })!,
     body: text(b.body, "Description", { required: true, max: 20000 })!,
     contact_id,
-    channel: oneOf(b.channel ?? "portal", "Source", CHANNELS),
+    channel: oneOf(b.channel ?? "portal", "Source", CHANNELS.filter((c) => c !== "outbound_email")),
     priority: b.priority ? oneOf(b.priority, "Priority", PRIORITIES) : null,
     status: b.status ? oneOf(b.status, "Status", STATUSES) : "open",
     assignee_id: uuid(b.assignee_id, "Agent"),

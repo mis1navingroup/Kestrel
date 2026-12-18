@@ -42,9 +42,10 @@ export async function ticketQuery(ctx: Ctx, sp: URLSearchParams, { paged }: { pa
   const statuses = (sp.get("status") ?? "").split(",").filter(Boolean);
   if (statuses.some((x) => !(STATUSES as readonly string[]).includes(x))) throw new HttpError(400, "Unknown status");
   // A status filter replaces the view's own status rule (as in Freshdesk).
-  if (!statuses.length && view !== "all" && !(STATUSES as readonly string[]).includes(view)) q = q.in("status", UNRESOLVED);
+  if (!statuses.length && view !== "all" && view !== "sent" && !(STATUSES as readonly string[]).includes(view)) q = q.in("status", UNRESOLVED);
   if (!statuses.length && (STATUSES as readonly string[]).includes(view)) q = q.eq("status", view);
   if (view === "unassigned") q = q.neq("status", "pending").is("assignee_id", null);
+  if (view === "sent") q = q.eq("channel", "outbound_email"); // emails the team started, whatever their status
   if (view === "mine") q = q.eq("assignee_id", ctx.me.id);
   // Same rules as the dashboard (and Freshdesk).
   // On-hold tickets have their deadline clock paused, so they are never overdue or due (as in Freshdesk).

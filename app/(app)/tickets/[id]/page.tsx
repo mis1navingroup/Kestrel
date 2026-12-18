@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { api, useApi, Icon, Avatar, Loading, ErrorBox, Empty, fmtDate, cap, type Any } from "@/components/kit";
+import { api, useApi, Icon, Avatar, Loading, ErrorBox, Empty, fmtDate, cap, fillCanned, toBase64, type Any } from "@/components/kit";
 import { useUI, useTitle, agentName } from "@/components/shell";
 import { ContactDrawer, CompanyDrawer, HistoryRow } from "@/components/records";
-import { slaLabel, isUnresolved } from "@/lib/tickets";
+import { slaLabel, isUnresolved, MAX_ATTACHMENT_MB } from "@/lib/tickets";
 
 export default function TicketPage() {
   const { id } = useParams<{ id: string }>();
@@ -87,7 +87,7 @@ export default function TicketPage() {
       : field === "type_id" ? l!.types.find((x) => x.id === v)?.name ?? "None"
       : field === "custom" ? Object.entries((v ?? {}) as Record<string, unknown>).map(([k, x]) => `${l!.fields.find((f) => f.id === k)?.label ?? "field"}: ${x}`).join(", ") || "—"
       : String(v ?? "—");
-    const what = e.event_type === "created" ? `created the ticket via ${e.detail?.via ?? "email"}`
+    const what = e.event_type === "created" ? `created the ticket via ${cap(e.detail?.via ?? "email").toLowerCase()}`
       : e.event_type === "reply" ? `replied${e.detail?.to ? ` to ${e.detail.to}` : ""}`
       : e.event_type === "note" ? "added a private note"
       : e.event_type === "forward" ? `forwarded the ticket to ${e.detail?.to}`
@@ -159,8 +159,8 @@ export default function TicketPage() {
               placeholder={mode === "forward" ? "Add a message; the conversation is included below it. The customer is not copied." : mode === "note" ? "Only your team sees notes" : c?.email ? `Your reply is emailed to ${c.email}` : "This ticket has no contact email, so replies can't be sent"} />
             <div className="row between wrap" style={{ marginTop: 10 }}>
               <div className="row wrap" style={{ gap: 6 }}>
-              {mode !== "note" ? <label className="btn sm" title="Attach an image or file (up to 10 MB)"><Icon name="upload" />Attach
-                <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0] ?? null; if (f && f.size > 10 * 1024 * 1024) { toast("Attachments can be up to 10 MB", true); return; } setFile(f); e.target.value = ""; }} /></label> : null}
+              {mode !== "note" ? <label className="btn sm" title="Attach an image or file"><Icon name="upload" />Attach
+                <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0] ?? null; if (f && f.size > MAX_ATTACHMENT_MB * 1024 * 1024) { toast(`Attachments can be up to ${MAX_ATTACHMENT_MB} MB`, true); return; } setFile(f); e.target.value = ""; }} /></label> : null}
               {file ? <span className="chip">{file.name}<button type="button" aria-label="Remove attachment" onClick={() => setFile(null)}>×</button></span> : null}
               {canned.data?.rows.length ? <select style={{ width: "auto", maxWidth: 220 }} value="" aria-label="Insert a canned response" onChange={(e) => {
                 const r = canned.data!.rows.find((x) => x.id === e.target.value);
@@ -339,23 +339,6 @@ function PrevNext({ rows, current }: { rows?: Any[]; current: string }) {
     {next ? <Link className="icon-btn bordered" href={`/tickets/${next.id}`} aria-label="Next ticket" title={`#${next.ticket_number}`}><Icon name="right" /></Link> : <button className="icon-btn bordered" disabled aria-label="Next ticket"><Icon name="right" /></button>}
   </span>;
 }
-
-/** Fills a canned response's placeholders: {{contact.name}}, {{contact.first_name}}, {{contact.email}}, {{ticket.id}}, {{ticket.subject}}, {{agent.name}}. */
-function fillCanned(body: string, t: Any, c: Any, me: Any) {
-  const name: string = c?.full_name ?? "";
-  const v: Record<string, string> = {
-    "contact.name": name, "contact.first_name": name.split(/\s+/)[0] || "there", "contact.email": c?.email ?? "",
-    "ticket.id": String(t?.ticket_number ?? ""), "ticket.subject": t?.subject ?? "", "agent.name": me?.full_name ?? "",
-  };
-  return body.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m, k) => v[k] ?? m);
-}
-
-const toBase64 = (f: File) => new Promise<string>((ok, fail) => {
-  const r = new FileReader();
-  r.onload = () => ok(String(r.result).split(",")[1] ?? "");
-  r.onerror = () => fail(r.error);
-  r.readAsDataURL(f);
-});
 
 /** One organization-defined field on the ticket; saves when it changes. */
 function CustomField({ f, value, onSave }: { f: { id: string; label: string; kind: string; options: string[] }; value: unknown; onSave: (v: unknown) => void }) {

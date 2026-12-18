@@ -25,9 +25,9 @@ export default function Tickets() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const params = Object.fromEntries(sp.entries());
-  // Simple desk: the list is always the unresolved tickets (one person's full history is still reachable from their page).
+  // Simple desk: the list is the unresolved tickets, or the emails the team sent (one person's full history is still reachable from their page).
   const simple = !!l?.org.settings.simple_desk;
-  const view = simple && !params.contact ? "unresolved" : VIEWS[params.view] ? params.view : "unresolved";
+  const view = simple && !params.contact ? (params.view === "sent" ? "sent" : "unresolved") : VIEWS[params.view] ? params.view : "unresolved";
   const page = Number(params.page) || 0;
   const dates: Record<string, string | null> = {};
   for (const [k, col] of DATE_FILTERS) {
@@ -66,6 +66,7 @@ export default function Tickets() {
     const sla = slaLabel(t);
     const unres = isUnresolved(t.status);
     const badge = sla.overdue ? <span className="badge b-over">Overdue</span>
+      : t.channel === "outbound_email" && (view === "sent" || !t.last_customer_msg_at) ? (t.last_customer_msg_at ? <span className="badge b-info">Customer replied</span> : <span className="badge b-grey">No reply yet</span>)
       : !t.first_responded_at && unres ? <span className="badge b-new">New</span>
       : unres && t.last_customer_msg_at && (!t.last_agent_msg_at || t.last_customer_msg_at > t.last_agent_msg_at) ? <span className="badge b-info">Customer responded</span> : null;
     return (
@@ -141,7 +142,7 @@ export default function Tickets() {
       }}>
         <div className="row between"><h3>Filters</h3><button type="button" className="btn sm ghost" onClick={() => router.push("/tickets")}>Reset</button></div>
         <div className="searchbox"><Icon name="search" /><input name="q" type="search" defaultValue={params.q ?? ""} placeholder="Subject, #number or contact" aria-label="Search tickets" /></div>
-        {simple ? null : <label className="field">View<select name="view" defaultValue={view}>{Object.entries(VIEWS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
+        <label className="field">View<select name="view" defaultValue={view}>{Object.entries(VIEWS).filter(([k]) => !simple || k === "unresolved" || k === "sent" || k === view).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <Multi name="agent" label="Agents" any="Any agent" value={params.agent} options={[["none", "Unassigned"], ...(l?.agents ?? []).map((a) => [a.id, a.full_name || a.email] as [string, string])]} />
         <Multi name="group" label="Groups" any="Any group" value={params.group} options={[["none", "No group"], ...(l?.groups ?? []).map((g) => [g.id, g.name] as [string, string])]} />
         {DATE_FILTERS.filter(([k]) => !simple || k === "created").map(([k, , label, kind]) => <label key={k} className="field">{label}<select name={k} defaultValue={params[k] ?? ""}><option value="">Any time</option>

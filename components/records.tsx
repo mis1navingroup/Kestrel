@@ -1,9 +1,9 @@
 "use client";
 // Side panels for a contact or a company, plus the change-history list used everywhere.
 import Link from "next/link";
-import { useApi, Avatar, Loading, ErrorBox, ago, fmtDate, cap, type Any } from "@/components/kit";
+import { useApi, Icon, Avatar, Loading, ErrorBox, ago, fmtDate, cap, type Any } from "@/components/kit";
 import { useUI, agentName, type Lookups } from "@/components/shell";
-import { ContactForm, CompanyForm, NewTicketForm } from "@/components/forms";
+import { ContactForm, CompanyForm, NewTicketForm, NewEmailForm } from "@/components/forms";
 
 export function ContactDrawer({ id }: { id: string }) {
   const { version, modal, drawer, changed } = useUI();
@@ -20,7 +20,10 @@ export function ContactDrawer({ id }: { id: string }) {
       <ContactForm contact={c} onSaved={() => { d.reload(); changed(); }} />
       <div className="row between" style={{ margin: "24px 0 8px" }}>
         <h3>Tickets ({tickets.length})</h3>
-        <button className="btn sm" onClick={() => modal(<NewTicketForm contactId={c.id} />)}>New ticket</button>
+        <div className="row" style={{ gap: 6 }}>
+          {c.email ? <button className="btn sm" onClick={() => modal(<NewEmailForm to={c.email} />)}><Icon name="mail" />Email</button> : null}
+          <button className="btn sm" onClick={() => modal(<NewTicketForm contactId={c.id} />)}>New ticket</button>
+        </div>
       </div>
       {tickets.length ? tickets.map((t: Any) => (
         <div key={t.id} className="row between" style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}>

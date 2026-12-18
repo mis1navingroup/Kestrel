@@ -56,7 +56,25 @@ export function qs(params: Record<string, string | number | null | undefined>) {
 export const fmtDate = (t: string | null | undefined) =>
   t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, " ") : s);
+
+/** Fills a canned response's placeholders: {{contact.name}}, {{contact.first_name}}, {{contact.email}}, {{ticket.id}}, {{ticket.subject}}, {{agent.name}}. */
+export function fillCanned(body: string, t: Any, c: Any, me: Any) {
+  const name: string = c?.full_name ?? "";
+  const v: Record<string, string> = {
+    "contact.name": name, "contact.first_name": name.split(/\s+/)[0] || "there", "contact.email": c?.email ?? "",
+    "ticket.id": String(t?.ticket_number ?? ""), "ticket.subject": t?.subject ?? "", "agent.name": me?.full_name ?? "",
+  };
+  return body.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m, k) => v[k] ?? m);
+}
+
+export const toBase64 = (f: File) => new Promise<string>((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(",")[1] ?? "");
+  r.onerror = () => fail(r.error);
+  r.readAsDataURL(f);
+});
+
 export const localMidnight = (d = new Date()) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 
 const ICONS: Record<string, string> = {

@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, useApi, Icon, ago, type Any } from "@/components/kit";
 import type { OrgSettings } from "@/lib/tickets";
-import { NewTicketForm, ContactForm, CompanyForm, NewAgentForm } from "@/components/forms";
+import { NewTicketForm, NewEmailForm, ContactForm, CompanyForm, NewAgentForm } from "@/components/forms";
 
 const RELEASES = "https://github.com/mis1navingroup/Kestrel/releases/latest/download/";
 const appDownload = () => RELEASES + (/Mac/i.test(navigator.userAgent) ? "Kestrel-Desk.dmg" : "Kestrel-Desk-Setup.exe");
@@ -63,6 +63,9 @@ const NAV = [
   ["activity", "/activity", "Activity log"], ["settings", "/settings", "Settings"],
 ] as const;
 
+/** A half-written email is only closed with its Cancel button, not by a stray click or Escape. */
+const writing = () => !!document.querySelector("#modal .newmail");
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
@@ -101,7 +104,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeAll(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !writing()) closeAll(); };
     // pointerdown, not click: the click that opens a menu also reaches document and would close it again.
     const onDown = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest("#menu")) setMenu(null); };
     document.addEventListener("keydown", onKey);
@@ -155,12 +158,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => setInApp(navigator.userAgent.includes("KestrelDesk")), []);
 
 
+  const openNew = (node: React.ReactNode) => { setMenu(null); setModal(node); };
   const newMenu = (e: React.MouseEvent) => menu(e, <>
-    <button onClick={() => setModal(<NewTicketForm />)}><Icon name="tickets" />Ticket</button>
-    <button onClick={() => setModal(<ContactForm />)}><Icon name="contacts" />Contact</button>
-    <button onClick={() => setModal(<CompanyForm />)}><Icon name="companies" />Company</button>
+    <button onClick={() => openNew(<NewTicketForm />)}><Icon name="tickets" />Ticket</button>
+    <button onClick={() => openNew(<NewEmailForm />)}><Icon name="mail" />Email</button>
+    <button onClick={() => openNew(<ContactForm />)}><Icon name="contacts" />Contact</button>
+    <button onClick={() => openNew(<CompanyForm />)}><Icon name="companies" />Company</button>
     <button onClick={() => { setMenu(null); router.push("/kb/new"); }}><Icon name="kb" />Article</button>
-    <button onClick={() => setModal(<NewAgentForm />)}><Icon name="ai" />AI agent</button>
+    <button onClick={() => openNew(<NewAgentForm />)}><Icon name="ai" />AI agent</button>
   </>);
 
   const bellMenu = (e: React.MouseEvent) => {
@@ -225,7 +230,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <main className="main">{lk.error ? <div className="errbox">{lk.error}</div> : children}</main>
         </div>
       </div>
-      {modalNode || drawerNode ? <div id="overlay" onClick={closeAll} /> : null}
+      {modalNode || drawerNode ? <div id="overlay" onClick={() => { if (!writing()) closeAll(); }} /> : null}
       {modalNode ? <div id="modal"><div className="dialog" role="dialog" aria-modal="true">{modalNode}</div></div> : null}
       <aside id="drawer" className={drawerNode ? "open" : ""} aria-hidden={!drawerNode}>
         {drawerNode ? <><button className="icon-btn x" onClick={closeAll} aria-label="Close"><Icon name="x" /></button>{drawerNode}</> : null}

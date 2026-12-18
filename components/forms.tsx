@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { api, useApi, cap, type Any } from "@/components/kit";
+import { useRef, useState } from "react";
+import { api, useApi, cap, fillCanned, toBase64, Icon, type Any } from "@/components/kit";
 import { useUI } from "@/components/shell";
+import { MAX_ATTACHMENT_MB } from "@/lib/tickets";
 
 const formData = (e: React.FormEvent<HTMLFormElement>) => Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
 
@@ -58,9 +59,75 @@ export function NewTicketForm({ contactId }: { contactId?: string }) {
         <div className="grid3">
           <label className="field">Group<select name="group_id" defaultValue=""><option value="">None</option>{l?.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
           <label className="field">Type<select name="type_id" defaultValue=""><option value="">None</option>{l?.types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-          <label className="field">Source<select name="channel" defaultValue="phone">{l?.channels.map((c) => <option key={c} value={c}>{cap(c)}</option>)}</select></label>
+          <label className="field">Source<select name="channel" defaultValue="phone">{l?.channels.filter((c) => c !== "outbound_email").map((c) => <option key={c} value={c}>{cap(c)}</option>)}</select></label>
         </div>
         <Actions busy={busy} label="Create ticket" onCancel={closeAll} />
+      </form>
+    </>
+  );
+}
+
+/** New > Email: writes to a customer first. The sent email becomes a ticket, closed until they answer. */
+export function NewEmailForm({ to }: { to?: string }) {
+  const { lookups: l, act, closeAll, toast } = useUI();
+  const router = useRouter();
+  const inbox = useApi<{ inbox: string | null }>("/api/sync");
+  const canned = useApi<{ rows: Any[] }>("/api/canned");
+  const arts = useApi<{ rows: Any[] }>("/api/articles?status=published");
+  const [q, setQ] = useState(to ?? "");
+  const people = useApi<{ rows: Any[] }>(q.trim().length >= 2 ? `/api/contacts?q=${encodeURIComponent(q.trim())}` : null);
+  const [cc, setCc] = useState(false), [bcc, setBcc] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const insert = (v: string) => { if (box.current) { box.current.value = box.current.value.trim() ? `${box.current.value}\n\n${v}` : v; box.current.focus(); } };
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = formData(e);
+    setBusy(true);
+    const t = await act(async () => api("POST", "/api/tickets/email", { ...f, attachment: file ? { name: file.name, type: file.type, data: await toBase64(file) } : undefined }), `Email sent to ${f.to}`);
+    setBusy(false);
+    if (t) { closeAll(); router.push(`/tickets/${t.id}`); }
+  };
+  return (
+    <>
+      <h2>New email</h2>
+      {inbox.data && !inbox.data.inbox ? <p className="muted">No email inbox is connected yet. Connect one in Settings first.</p> : null}
+      <form className="stack newmail" onSubmit={submit}>
+        <div className="mailhead">
+          <div><span className="muted">From</span><b>{inbox.data?.inbox ?? "your support inbox"}</b></div>
+          <div><span className="muted">To</span><input name="to" type="email" required maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} list="mail-people" autoComplete="off" placeholder="Name or email address" aria-label="To" autoFocus={!to} />
+            <datalist id="mail-people">{(people.data?.rows ?? []).filter((c) => c.email).map((c) => <option key={c.id} value={c.email}>{c.full_name}</option>)}</datalist>
+            {cc ? null : <button type="button" className="linkish small" onClick={() => setCc(true)}>Cc</button>}
+            {bcc ? null : <button type="button" className="linkish small" onClick={() => setBcc(true)}>Bcc</button>}</div>
+          {cc ? <div><span className="muted">Cc</span><input name="cc" placeholder="Email addresses, separated by commas" aria-label="Cc" /></div> : null}
+          {bcc ? <div><span className="muted">Bcc</span><input name="bcc" placeholder="Email addresses, separated by commas" aria-label="Bcc" /></div> : null}
+        </div>
+        <label className="field">Subject<input name="subject" required maxLength={250} /></label>
+        <label className="field">Message<textarea ref={box} name="body" rows={7} required maxLength={20000} /></label>
+        <div className="row wrap" style={{ gap: 6 }}>
+          <label className="btn sm" title="Attach an image or file"><Icon name="upload" />Attach
+            <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ""; if (f && f.size > MAX_ATTACHMENT_MB * 1024 * 1024) { toast(`Attachments can be up to ${MAX_ATTACHMENT_MB} MB`, true); return; } setFile(f); }} /></label>
+          {file ? <span className="chip">{file.name}<button type="button" aria-label="Remove attachment" onClick={() => setFile(null)}>×</button></span> : null}
+          {canned.data?.rows.length ? <select style={{ width: "auto", maxWidth: 200 }} value="" aria-label="Insert a canned response" onChange={(e) => {
+            const r = canned.data!.rows.find((x) => x.id === e.target.value);
+            if (r) insert(fillCanned(r.body, null, people.data?.rows.find((c) => c.email === q.trim().toLowerCase()), l?.me));
+          }}><option value="">Canned responses…</option>{canned.data.rows.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}</select> : null}
+          {arts.data?.rows.length ? <select style={{ width: "auto", maxWidth: 200 }} value="" aria-label="Insert an article" onChange={(e) => {
+            const a = arts.data!.rows.find((x) => x.id === e.target.value);
+            if (a) insert(`${a.title}\n${a.body}`);
+          }}><option value="">Insert an article…</option>{arts.data.rows.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}</select> : null}
+        </div>
+        <div className="grid2">
+          <label className="field">Status<select name="status" defaultValue="closed"><option value="closed">Closed (opens when they reply)</option><option value="open">Open</option><option value="pending">On hold</option></select></label>
+          <label className="field">Agent<select name="assignee_id" defaultValue=""><option value="">Automatic</option>{l?.agents.filter((a) => a.is_active).map((a) => <option key={a.id} value={a.id}>{a.full_name || a.email}</option>)}</select></label>
+          <label className="field">Type<select name="type_id" defaultValue=""><option value="">Detect from text</option>{l?.types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+          <label className="field">Priority<select name="priority" defaultValue="low">{l?.priorities.map((p) => <option key={p} value={p}>{cap(p)}</option>)}</select></label>
+        </div>
+        <div className="actions" style={{ justifyContent: "flex-end" }}><div className="row">
+          <button type="button" className="btn" onClick={closeAll}>Cancel</button>
+          <button className="btn primary" disabled={busy || !inbox.data?.inbox}>{busy ? "Sending…" : "Send"}</button>
+        </div></div>
       </form>
     </>
   );

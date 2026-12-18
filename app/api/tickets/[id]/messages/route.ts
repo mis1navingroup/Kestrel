@@ -1,5 +1,6 @@
 import { route, readJson, text, oneOf, uuid, audit, must, HttpError } from "@/lib/api";
-import { sendEmailReply, findGmailThread, notifyTicket, type Attachment } from "@/lib/ticket-service";
+import { sendEmailReply, findGmailThread, notifyTicket } from "@/lib/ticket-service";
+import { attachmentFrom, emailList } from "@/lib/email-input";
 import { inboxFor } from "@/lib/inbox";
 import { STATUSES, statusPatch, type OrgSettings } from "@/lib/tickets";
 
@@ -13,21 +14,8 @@ export const POST = route<{ id: string }>(async (req, ctx, { id }) => {
   const kind = oneOf(b.kind, "Kind", ["reply", "note", "forward"] as const);
   const body = text(b.body, "Message", { required: true, max: 20000 })!;
   const statusAfter = b.status_after ? oneOf(b.status_after, "Status", STATUSES) : null;
-  const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
-  const emails = (v: unknown, label: string) => {
-    const list = (Array.isArray(v) ? v : String(v ?? "").split(/[,;\s]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
-    if (list.length > 20 || list.some((x) => !EMAIL.test(x))) throw new HttpError(400, `${label} must be email addresses`);
-    return list;
-  };
-  const cc = emails(b.cc, "Cc"), bcc = emails(b.bcc, "Bcc");
-  let attachment: Attachment | null = null;
-  if (b.attachment && kind !== "note") {
-    const a = b.attachment as Record<string, unknown>;
-    const data = Buffer.from(String(a.data ?? ""), "base64");
-    if (!data.length) throw new HttpError(400, "The attachment is empty");
-    if (data.length > 10 * 1024 * 1024) throw new HttpError(400, "Attachments can be up to 10 MB");
-    attachment = { name: text(a.name, "File name", { required: true, max: 200 })!.replace(/[\\/]/g, "_"), type: text(a.type, "File type", { max: 120 }) || "application/octet-stream", data };
-  }
+  const cc = emailList(b.cc, "Cc"), bcc = emailList(b.bcc, "Bcc");
+  const attachment = kind === "note" ? null : attachmentFrom(b.attachment);
   const files = attachment ? [{ name: attachment.name, type: attachment.type, size: attachment.data.length }] : [];
 
   const t = must(

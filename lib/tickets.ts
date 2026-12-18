@@ -3,7 +3,10 @@
 export const STATUSES = ["new", "open", "pending", "resolved", "closed"] as const;
 export const UNRESOLVED = ["new", "open", "pending"] as const;
 export const PRIORITIES = ["low", "medium", "high", "urgent"] as const;
-export const CHANNELS = ["email", "portal", "widget", "chat", "phone", "facebook", "instagram", "whatsapp", "shopify"] as const;
+export const CHANNELS = ["email", "portal", "widget", "chat", "phone", "facebook", "instagram", "whatsapp", "shopify", "outbound_email"] as const;
+
+/** Vercel refuses requests over 4.5 MB, and a file grows by a third on its way there. */
+export const MAX_ATTACHMENT_MB = 3;
 export type Status = (typeof STATUSES)[number];
 export type Priority = (typeof PRIORITIES)[number];
 
@@ -18,6 +21,7 @@ export const VIEWS: Record<string, string> = {
   pending: "On hold tickets",
   resolved: "Resolved tickets",
   closed: "Closed tickets",
+  sent: "Sent emails",
   all: "All tickets",
 };
 
