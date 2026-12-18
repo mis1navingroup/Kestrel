@@ -3,8 +3,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 type CookieToSet = { name: string; value: string; options?: CookieOptions };
 
-// Public: sign-in, the customer chat widget and its API.
-const PUBLIC = [/^\/login$/, /^\/chat\//, /^\/api\/public\//, /^\/api\/auth\/login$/, /^\/api\/ingest$/];
+// Public: sign-in, the website contact form, the customer chat widget and their API.
+const PUBLIC = [/^\/login$/, /^\/chat\//, /^\/contact\//, /^\/api\/public\//, /^\/api\/auth\/login$/, /^\/api\/ingest$/];
 
 // Refreshes the Supabase session on every request and guards pages + API.
 export async function middleware(request: NextRequest) {

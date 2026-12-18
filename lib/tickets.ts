@@ -40,6 +40,8 @@ export type OrgSettings = {
   simple_desk?: boolean;
   /** Ticket type ids shown as boxes on that dashboard. */
   dashboard_types?: string[];
+  /** Public website form at /contact/<organization id>. "freshdesk": each message also goes to the Freshdesk account in .env (set by the server owner, not in the app). */
+  contact_form?: "on" | "freshdesk";
 };
 
 const endsInTwoDots = (s: string | null | undefined) => /(^|[^.])\.\.\s*$/.test(s ?? "");
