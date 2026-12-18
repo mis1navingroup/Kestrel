@@ -74,8 +74,10 @@ export function NewEmailForm({ to }: { to?: string }) {
   const inbox = useApi<{ inbox: string | null }>("/api/sync");
   const canned = useApi<{ rows: Any[] }>("/api/canned");
   const arts = useApi<{ rows: Any[] }>("/api/articles?status=published");
-  const [q, setQ] = useState(to ?? "");
+  const [tos, setTos] = useState<string[]>(to ? [to] : []), [q, setQ] = useState("");
+  const addTo = (v: string) => { setTos((a) => [...new Set([...a, ...v.toLowerCase().split(/[,;\s]+/).filter(Boolean)])]); setQ(""); };
   const people = useApi<{ rows: Any[] }>(q.trim().length >= 2 ? `/api/contacts?q=${encodeURIComponent(q.trim())}` : null);
+  const first = useApi<{ rows: Any[] }>(tos[0] ? `/api/contacts?q=${encodeURIComponent(tos[0])}` : null); // whose name canned responses use
   const [cc, setCc] = useState(false), [bcc, setBcc] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,9 +85,9 @@ export function NewEmailForm({ to }: { to?: string }) {
   const insert = (v: string) => { if (box.current) { box.current.value = box.current.value.trim() ? `${box.current.value}\n\n${v}` : v; box.current.focus(); } };
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const f = formData(e);
+    const f = formData(e), all = [...tos, q.trim()].filter(Boolean).join(", ");
     setBusy(true);
-    const t = await act(async () => api("POST", "/api/tickets/email", { ...f, attachment: file ? { name: file.name, type: file.type, data: await toBase64(file) } : undefined }), `Email sent to ${f.to}`);
+    const t = await act(async () => api("POST", "/api/tickets/email", { ...f, to: all, attachment: file ? { name: file.name, type: file.type, data: await toBase64(file) } : undefined }), `Email sent to ${all}`);
     setBusy(false);
     if (t) { closeAll(); router.push(`/tickets/${t.id}`); }
   };
@@ -96,12 +98,22 @@ export function NewEmailForm({ to }: { to?: string }) {
       <form className="stack newmail" onSubmit={submit}>
         <div className="mailhead">
           <div><span className="muted">From</span><b>{inbox.data?.inbox ?? "your support inbox"}</b></div>
-          <div><span className="muted">To</span><input name="to" type="email" required maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} list="mail-people" autoComplete="off" placeholder="Name or email address" aria-label="To" autoFocus={!to} />
+          <div><span className="muted">To</span><div className="row wrap grow" style={{ gap: 6 }}>
+            {tos.map((x) => <span key={x} className="chip">{x}<button type="button" aria-label={`Remove ${x}`} onClick={() => setTos(tos.filter((y) => y !== x))}>×</button></span>)}
+            <input type="text" inputMode="email" required={!tos.length} maxLength={2000} value={q} list="mail-people" autoComplete="off" aria-label="To" autoFocus={!to} style={{ minWidth: 180 }}
+              placeholder={tos.length ? "Add another…" : "Name or email address"}
+              onChange={(e) => {
+                const v = e.target.value, how = (e.nativeEvent as InputEvent).inputType; // a pick from the suggestions isn't typing
+                if (v.includes("@") && (/@\S*[,;\s]/.test(v) || !how || how === "insertReplacementText")) addTo(v); else setQ(v);
+              }}
+              onBlur={() => { if (/^\S+@\S+\.\S+$/.test(q.trim())) addTo(q); }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (q.includes("@")) addTo(q); } else if (e.key === "Backspace" && !q) setTos(tos.slice(0, -1)); }} /></div>
             <datalist id="mail-people">{(people.data?.rows ?? []).filter((c) => c.email).map((c) => <option key={c.id} value={c.email}>{c.full_name}</option>)}</datalist>
             {cc ? null : <button type="button" className="linkish small" onClick={() => setCc(true)}>Cc</button>}
             {bcc ? null : <button type="button" className="linkish small" onClick={() => setBcc(true)}>Bcc</button>}</div>
           {cc ? <div><span className="muted">Cc</span><input name="cc" placeholder="Email addresses, separated by commas" aria-label="Cc" /></div> : null}
           {bcc ? <div><span className="muted">Bcc</span><input name="bcc" placeholder="Email addresses, separated by commas" aria-label="Bcc" /></div> : null}
+          {tos.length > 1 ? <p className="small muted" style={{ margin: 0 }}>One email goes to all {tos.length} people, and they can see each other&apos;s addresses. Use Bcc to hide them.</p> : null}
         </div>
         <label className="field">Subject<input name="subject" required maxLength={250} /></label>
         <label className="field">Message<textarea ref={box} name="body" rows={7} required maxLength={20000} /></label>
@@ -111,7 +123,7 @@ export function NewEmailForm({ to }: { to?: string }) {
           {file ? <span className="chip">{file.name}<button type="button" aria-label="Remove attachment" onClick={() => setFile(null)}>×</button></span> : null}
           {canned.data?.rows.length ? <select style={{ width: "auto", maxWidth: 200 }} value="" aria-label="Insert a canned response" onChange={(e) => {
             const r = canned.data!.rows.find((x) => x.id === e.target.value);
-            if (r) insert(fillCanned(r.body, null, people.data?.rows.find((c) => c.email === q.trim().toLowerCase()), l?.me));
+            if (r) insert(fillCanned(r.body, null, first.data?.rows.find((c) => c.email === (tos[0] ?? q.trim().toLowerCase())), l?.me));
           }}><option value="">Canned responses…</option>{canned.data.rows.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}</select> : null}
           {arts.data?.rows.length ? <select style={{ width: "auto", maxWidth: 200 }} value="" aria-label="Insert an article" onChange={(e) => {
             const a = arts.data!.rows.find((x) => x.id === e.target.value);

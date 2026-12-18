@@ -38,6 +38,9 @@ export default function TicketPage() {
     prefilled.current = true;
     box.current.value = fillCanned(def.body, tk, d.data.contact, null);
   }, [canned.data, d.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const first = d.data?.messages.find((m: Any) => !m.is_internal_note);
+  const others: string | null = d.data?.ticket.channel === "outbound_email" ? (first?.to_email ?? "").split(", ").filter((x: string) => x && x !== d.data?.contact?.email).join(", ") || null : null;
+  useEffect(() => { if (others) setCc((v) => v ?? others); }, [others]);
   useEffect(() => { setListQs(sessionStorage.getItem("kestrel.list") ?? "?view=unresolved"); }, []);
   const list = useApi<{ rows: Any[]; total: number }>(listQs === null ? null : `/api/tickets${listQs}${listQs ? "&" : "?"}v=${version}`);
   const t = d.data?.ticket;
@@ -62,10 +65,12 @@ export default function TicketPage() {
     const ok = await act(() => api("POST", `/api/tickets/${id}/messages`, { kind: mode, body, to: mode === "forward" ? to : undefined, cc: cc ?? undefined, bcc: bcc ?? undefined, attachment, status_after: mode === "forward" || after === "close_thread" ? null : after || null, close_thread: mode === "reply" && after === "close_thread" }),
       mode === "note" ? "Note added" : mode === "forward" ? `Forwarded to ${to}` : `Reply emailed to ${c?.email ?? "the customer"}`);
     setBusy(false);
-    if (ok && box.current) { box.current.value = ""; setFile(null); setCc(null); setBcc(null); }
+    if (ok && box.current) { box.current.value = ""; setFile(null); setCc(mode === "reply" ? others : null); setBcc(null); }
   };
+  // An email we sent to several people: replies keep the others in Cc (removable). Forwards never copy them.
+  const pick = (m: "reply" | "note" | "forward") => { setMode(m); setAfter(""); setCc(m === "reply" ? others : null); setBcc(null); };
   const openComposer = (m: "reply" | "note" | "forward") => {
-    setMode(m); setAfter("");
+    if (m !== mode) pick(m);
     composer.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     setTimeout(() => (m === "forward" ? fwdTo.current : box.current)?.focus(), 300);
   };
@@ -140,9 +145,9 @@ export default function TicketPage() {
         </div>
         <div className="card" style={{ marginTop: 12 }} ref={composer}>
           <div className="tabs" role="tablist">
-            <button className={`tab ${mode === "reply" ? "on" : ""}`} onClick={() => { setMode("reply"); setAfter(""); }} role="tab">Reply</button>
-            <button className={`tab ${mode === "note" ? "on" : ""}`} onClick={() => { setMode("note"); setAfter(""); }} role="tab">Private note</button>
-            <button className={`tab ${mode === "forward" ? "on" : ""}`} onClick={() => { setMode("forward"); setAfter(""); }} role="tab">Forward</button>
+            <button className={`tab ${mode === "reply" ? "on" : ""}`} onClick={() => pick("reply")} role="tab">Reply</button>
+            <button className={`tab ${mode === "note" ? "on" : ""}`} onClick={() => pick("note")} role="tab">Private note</button>
+            <button className={`tab ${mode === "forward" ? "on" : ""}`} onClick={() => pick("forward")} role="tab">Forward</button>
           </div>
           <div className="pad">
             {mode !== "note" ? <div className="mailhead">
@@ -274,6 +279,7 @@ function Bubble({ m, who }: { m: Any; who: string }) {
         <span>{fmtDate(m.sent_at || m.created_at)}</span>
         {m.recovered ? <span className="tag warn" title="This email went to Freshdesk directly, so it was rebuilt from the quote in the team's reply">recovered from reply</span> : null}
       </div>
+      {m.direction === "outbound" && m.to_email?.includes(",") ? <div className="small muted">To: {m.to_email}</div> : null}
       {m.cc ? <div className="small muted">Cc: {m.cc}</div> : null}
       <div className="body">{long && !open ? text.slice(0, 700).trimEnd() + "…" : text}</div>
       {m.attachments?.length ? <div className="files">{m.attachments.map((a: Any, i: number) => {

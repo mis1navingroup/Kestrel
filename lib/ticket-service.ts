@@ -161,13 +161,13 @@ export async function notifyTicket(
  */
 export type Attachment = { name: string; type: string; data: Buffer };
 
-export async function sendEmailReply(opts: { threadId: string | null; to: string; subject: string; text: string; cc?: string[]; bcc?: string[]; attachment?: Attachment | null; creds?: ComposioCreds }) {
+export async function sendEmailReply(opts: { threadId: string | null; to: string; subject: string; text: string; alsoTo?: string[]; cc?: string[]; bcc?: string[]; attachment?: Attachment | null; creds?: ComposioCreds }) {
   const html = opts.text
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/\n/g, "<br/>");
   const tool = opts.threadId ? "GMAIL_REPLY_TO_THREAD" : "GMAIL_SEND_EMAIL";
   const extra = {
-    ...(opts.cc?.length ? { cc: opts.cc } : {}), ...(opts.bcc?.length ? { bcc: opts.bcc } : {}),
+    ...(opts.alsoTo?.length ? { extra_recipients: opts.alsoTo } : {}), ...(opts.cc?.length ? { cc: opts.cc } : {}), ...(opts.bcc?.length ? { bcc: opts.bcc } : {}),
     ...(opts.attachment ? { attachment: await composioUpload(tool, opts.attachment.name, opts.attachment.type, opts.attachment.data, opts.creds) } : {}),
   };
   if (opts.threadId) {

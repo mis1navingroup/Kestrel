@@ -7,8 +7,10 @@ const EMAIL = /^[^\s@,;<>"()]+@[^\s@,;<>"()]+\.[^\s@,;<>"()]+$/;
 
 /** Addresses from a list or a "a@x.com, b@y.com" text. */
 export function emailList(v: unknown, label: string, max = 20) {
-  const list = (Array.isArray(v) ? v : String(v ?? "").split(/[,;\s]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
-  if (list.length > max || list.some((x) => !EMAIL.test(x))) throw new HttpError(400, `${label} must be ${max === 1 ? "one email address" : "email addresses"}`);
+  const list = (Array.isArray(v) ? v : String(v ?? "").split(/[,;\s]+/)).map((x) => String(x).trim().toLowerCase()).filter((x, i, a) => x && a.indexOf(x) === i);
+  if (list.length > max) throw new HttpError(400, `${label} can have up to ${max} addresses`);
+  const bad = list.find((x) => !EMAIL.test(x));
+  if (bad) throw new HttpError(400, `${label}: "${bad.slice(0, 80)}" is not an email address`);
   return list;
 }
 
