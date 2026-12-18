@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseCsv, csvObjects } from "./csv.ts";
 import { score, pickAnswer, htmlToText } from "./matcher.ts";
-import { isOverdue, slaLabel, statusPatch, classifyPriority, dueDates, activeDue, dateWindow, isBlocked } from "./tickets.ts";
+import { guessPlace } from "./place-guess.ts";
+import { isOverdue, slaLabel, statusPatch, classifyPriority, dueDates, activeDue, dateWindow, isBlocked, closesThread } from "./tickets.ts";
 
 test("csv: quotes, escaped quotes, commas and newlines inside cells", () => {
   assert.deepEqual(parseCsv('name,email\r\n"Doe, Jane","a""b@x.com"\n"multi\nline",z\n\n'), [
@@ -28,7 +29,7 @@ test("sla: overdue uses resolution deadline once someone replied", () => {
 
 test("status changes set and clear timestamps", () => {
   assert.equal(statusPatch("open", "resolved", "T").resolved_at, "T");
-  assert.deepEqual(statusPatch("closed", "open", "T"), { status: "open", reopened_at: "T", resolved_at: null, closed_at: null });
+  assert.deepEqual(statusPatch("closed", "open", "T"), { status: "open", reopened_at: "T", resolved_at: null, closed_at: null, thread_closed_at: null });
   assert.equal(statusPatch("open", "pending", "T").reopened_at, undefined);
 });
 
@@ -146,4 +147,20 @@ test("block list matches an address or a whole domain", () => {
   assert.equal(isBlocked("anyone@adani.com", ["@adani.com"]), true);
   assert.equal(isBlocked("x@notadani.com", ["@adani.com"]), false);
   assert.equal(isBlocked("x@adani.com", ["y@adani.com"]), false);
+});
+
+test("two full stops at the end of the team's subject close the thread", () => {
+  assert.ok(closesThread("Re: Salary issue..", "Salary issue"));
+  assert.ok(closesThread("Re: Salary issue .. ", "Salary issue"));
+  for (const s of ["Re: Salary issue", "Re: Salary issue.", "Re: Salary issue...", "Re: a..b", null]) assert.ok(!closesThread(s, "Salary issue"), String(s));
+  assert.ok(!closesThread("Re: Please help..", "Please help.."), "the customer's own dots don't count");
+});
+
+test("location and zone come from the place named, not from signatures", () => {
+  const F = [{ id: "L", label: "Location", kind: "dropdown", options: ["Gujarat", "Punjab", "Telangana", "Jammu and Kashmir"] }, { id: "Z", label: "Zone", kind: "dropdown", options: ["Northern", "Southern", "Western"] }];
+  assert.deepEqual(guessPlace("Salary", "I work at Ambuja, Ludhiana.", F), { L: "Punjab", Z: "Northern" });
+  assert.deepEqual(guessPlace("Salary", "Please help\nSouth wing, Shantigram, Ahmedabad - 382421, Gujarat", F), {}, "head office address");
+  assert.deepEqual(guessPlace("Salary", "Transfer from Surat to Ludhiana", F), {}, "two places: leave it to the team");
+  assert.deepEqual(guessPlace("Salary", "Srinagar Colony, Banjara Hills\nhyderabad@x.com", F), {});
+  assert.deepEqual(guessPlace("Salary in Surat", "hi", []), {});
 });

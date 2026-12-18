@@ -25,7 +25,9 @@ export default function Tickets() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const params = Object.fromEntries(sp.entries());
-  const view = VIEWS[params.view] ? params.view : "unresolved";
+  // Simple desk: the list is always the unresolved tickets (one person's full history is still reachable from their page).
+  const simple = !!l?.org.settings.simple_desk;
+  const view = simple && !params.contact ? "unresolved" : VIEWS[params.view] ? params.view : "unresolved";
   const page = Number(params.page) || 0;
   const dates: Record<string, string | null> = {};
   for (const [k, col] of DATE_FILTERS) {
@@ -37,7 +39,7 @@ export default function Tickets() {
   useEffect(() => { sessionStorage.setItem("kestrel.list", apiQs); sessionStorage.setItem("kestrel.listUrl", `/tickets${qs(params)}`); }, [apiQs]); // eslint-disable-line react-hooks/exhaustive-deps
   const companies = useApi<{ rows: { id: string; name: string }[] }>("/api/companies");
   const tagList = useApi<{ tags: string[] }>("/api/tickets/tags");
-  const d = useApi<{ rows: Any[]; total: number }>(`/api/tickets${apiQs}${apiQs ? "&" : "?"}v=${version}`);
+  const d = useApi<{ rows: Any[]; total: number }>(!l ? null : `/api/tickets${apiQs}${apiQs ? "&" : "?"}v=${version}`);
   const rows = d.data?.rows ?? [];
   const total = d.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PER_PAGE));
@@ -119,7 +121,7 @@ export default function Tickets() {
         {d.error ? <ErrorBox error={d.error} retry={d.reload} /> : !d.data ? <Loading rows={6} /> : cards.length ? <div className="tcards">{cards}</div> : (
           <Empty icon="tickets" title="No tickets here">
             <p>Nothing matches these filters.</p>
-            <button className="btn" onClick={() => router.push("/tickets?view=all")}>Show all tickets</button>
+            {simple ? null : <button className="btn" onClick={() => router.push("/tickets?view=all")}>Show all tickets</button>}
           </Empty>
         )}
       </div>
@@ -132,12 +134,12 @@ export default function Tickets() {
       }}>
         <div className="row between"><h3>Filters</h3><button type="button" className="btn sm ghost" onClick={() => router.push("/tickets")}>Reset</button></div>
         <div className="searchbox"><Icon name="search" /><input name="q" type="search" defaultValue={params.q ?? ""} placeholder="Subject, #number or contact" aria-label="Search tickets" /></div>
-        <label className="field">View<select name="view" defaultValue={view}>{Object.entries(VIEWS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {simple ? null : <label className="field">View<select name="view" defaultValue={view}>{Object.entries(VIEWS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
         <Multi name="agent" label="Agents" any="Any agent" value={params.agent} options={[["none", "Unassigned"], ...(l?.agents ?? []).map((a) => [a.id, a.full_name || a.email] as [string, string])]} />
         <Multi name="group" label="Groups" any="Any group" value={params.group} options={[["none", "No group"], ...(l?.groups ?? []).map((g) => [g.id, g.name] as [string, string])]} />
-        {DATE_FILTERS.map(([k, , label, kind]) => <label key={k} className="field">{label}<select name={k} defaultValue={params[k] ?? ""}><option value="">Any time</option>
+        {DATE_FILTERS.filter(([k]) => !simple || k === "created").map(([k, , label, kind]) => <label key={k} className="field">{label}<select name={k} defaultValue={params[k] ?? ""}><option value="">Any time</option>
           {Object.entries(kind === "due" ? DUE : PAST).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>)}
-        <Multi name="status" label="Status" any="Any (follows the view)" value={params.status} options={(l?.statuses ?? []).map((x) => [x, x === "pending" ? "On hold" : cap(x)] as [string, string])} />
+        {simple ? null : <Multi name="status" label="Status" any="Any (follows the view)" value={params.status} options={(l?.statuses ?? []).map((x) => [x, x === "pending" ? "On hold" : cap(x)] as [string, string])} />}
         <Multi name="priority" label="Priorities" any="Any" value={params.priority} options={(l?.priorities ?? []).map((x) => [x, cap(x)] as [string, string])} />
         <Multi name="type" label="Types" any="Any" value={params.type} options={[["none", "No type"], ...(l?.types ?? []).map((x) => [x.id, x.name] as [string, string])]} />
         <Multi name="channel" label="Sources" any="Any" value={params.channel} options={(l?.channels ?? []).map((x) => [x, cap(x)] as [string, string])} />

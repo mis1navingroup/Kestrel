@@ -5,9 +5,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { composioExecute } from "@/lib/composio";
 import { allInboxes, type Inbox } from "@/lib/inbox";
-import { isBlocked } from "@/lib/tickets";
+import { isBlocked, closesThread, type OrgSettings } from "@/lib/tickets";
 import { createTicket, notifyTicket } from "@/lib/ticket-service";
-import { freshdeskRef, orderNumbers, messageBody, splitQuote, quoteDate, quoteSender, cleanBody, gmailAttachments } from "@/lib/ingest-text";
+import { replyRefs, freshdeskRef, orderNumbers, messageBody, splitQuote, quoteDate, quoteSender, cleanBody, gmailAttachments } from "@/lib/ingest-text";
 
 type GmailMessage = {
   messageId: string;
@@ -60,6 +60,24 @@ async function ingestAll(opts: IngestOpts): Promise<IngestResult> {
   return total;
 }
 
+/** The ticket holding the email this one answers, found through its In-Reply-To / References headers. */
+async function linkedTicket(db: ReturnType<typeof createAdminClient>, inbox: Inbox, org: string, m: GmailMessage) {
+  const refs = replyRefs(m.payload);
+  if (!refs.length) return null;
+  const found = await composioExecute("GMAIL_FETCH_EMAILS", { query: refs.map((r) => `rfc822msgid:${r}`).join(" OR "), max_results: 5, verbose: false }, inbox);
+  const threads = [...new Set(((found?.messages ?? []) as GmailMessage[]).map((x) => x.threadId).filter((t) => t && t !== m.threadId))];
+  if (!threads.length) return null;
+  const { data } = await db.from("messages").select("tickets!inner(id, org_id, thread_closed_at)").in("gmail_thread_id", threads).eq("tickets.org_id", org).limit(1).maybeSingle();
+  return (data?.tickets ?? null) as unknown as { id: string; thread_closed_at: string | null } | null;
+}
+
+/** Fallback for a ".." reply without those headers: that person's latest ticket with the same subject. */
+async function sameSubjectTicket(db: ReturnType<typeof createAdminClient>, org: string, email: string, subject: string): Promise<string | null> {
+  const plain = (s: string | null) => (s ?? "").replace(/^((re|fw|fwd)\s*:\s*)+/i, "").replace(/[.\s]+$/, "").toLowerCase();
+  const { data } = await db.from("tickets").select("id, subject, contacts!inner(email)").eq("org_id", org).eq("contacts.email", email).order("created_at", { ascending: false }).limit(50);
+  return (data ?? []).find((t) => plain(t.subject) === plain(subject))?.id ?? null;
+}
+
 type IngestOpts = {
   /** Only this organization's inbox (the Sync button and history import). */
   orgId?: string;
@@ -81,6 +99,8 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
 
   // Senders this organization blocked: an address, or @domain for every address there.
   const blocked = ((await db.from("blocked_senders").select("pattern").eq("org_id", org)).data ?? []).map((b) => b.pattern as string);
+
+  const simple = !!((await db.from("organizations").select("settings").eq("id", org).single()).data?.settings as OrgSettings | undefined)?.simple_desk;
 
   // New email tickets go to the longest-serving active agent, if there is one (not for imported history).
   const { data: defaultAgent } = importing ? { data: null } : await db
@@ -146,7 +166,7 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
     // Same conversation: any message already in this Gmail thread, else the same Freshdesk ticket.
     const { data: inThread } = await db
       .from("messages").select("ticket_id, tickets!inner(org_id)").eq("gmail_thread_id", m.threadId).eq("tickets.org_id", org).limit(1).maybeSingle();
-    let ticketId = (inThread?.ticket_id as string) ?? null;
+    let ticketId: string | null = (inThread?.ticket_id as string) ?? null;
     if (!ticketId && ref) {
       const { data } = await db.from("tickets").select("id").eq("org_id", org).eq("external_ref", ref).limit(1).maybeSingle();
       ticketId = data?.id ?? null;
@@ -154,6 +174,14 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
     if (!ticketId) {
       const { data } = await db.from("tickets").select("id").eq("org_id", org).eq("gmail_thread_id", m.threadId).maybeSingle();
       ticketId = data?.id ?? null;
+    }
+
+    // Gmail starts a new thread when a reply's subject is changed (the ".." code word does that): follow the
+    // reply's own link to the email it answers. Customers' split-off emails only join a thread that was closed.
+    if (!ticketId && simple) {
+      const linked = await linkedTicket(db, inbox, org, m);
+      if (linked && (outbound || linked.thread_closed_at)) ticketId = linked.id;
+      if (!ticketId && outbound && closesThread(m.subject)) ticketId = await sameSubjectTicket(db, org, email, m.subject ?? "");
     }
 
     const repliesToCustomer = !!(outbound && quote.quoted && quote.header && quoteSender(quote.header) === email);
@@ -194,7 +222,7 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
 
     if (ticketId) {
       const { data: ticket } = await db
-        .from("tickets").select("id, ticket_number, status, assignee_id, first_responded_at, external_ref, order_numbers").eq("id", ticketId).single();
+        .from("tickets").select("id, ticket_number, subject, status, assignee_id, first_responded_at, external_ref, order_numbers, last_customer_msg_at, thread_closed_at").eq("id", ticketId).single();
       if (!ticket) continue;
       let reopened = false;
       const patch: Record<string, unknown> = {
@@ -204,8 +232,16 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
       };
       if (outbound) {
         Object.assign(patch, { last_agent_msg_at: sentAt, ...(ticket.first_responded_at ? {} : { first_responded_at: sentAt }) });
-        if (ticket.status === "new") patch.status = "open"; // a reply keeps the status, as in Freshdesk
-      } else {
+        const close = simple && closesThread(m.subject, ticket.subject);
+        const answered = simple && !["resolved", "closed"].includes(ticket.status) && (!ticket.last_customer_msg_at || Date.parse(ticket.last_customer_msg_at) <= ts);
+        if (close || answered) {
+          if (!["resolved", "closed"].includes(ticket.status)) {
+            Object.assign(patch, { status: "resolved", resolved_at: sentAt });
+            await db.from("ticket_events").insert({ ticket_id: ticket.id, event_type: "status_change", detail: { field: "status", from: ticket.status, to: "resolved", reason: close ? "thread_closed" : "team_reply" }, created_at: sentAt });
+          }
+          if (close) patch.thread_closed_at = sentAt;
+        } else if (ticket.status === "new") patch.status = "open"; // a reply keeps the status, as in Freshdesk
+      } else if (!ticket.thread_closed_at) { // closed thread: the email is kept on the ticket, nothing else happens
         patch.last_customer_msg_at = sentAt;
         if (ticket.status === "resolved" || ticket.status === "closed") {
           reopened = true;
@@ -218,7 +254,8 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
         ticket_id: ticket.id, direction: outbound ? "outbound" : "inbound", from_email: from.email, to_email: outbound ? email : (m.to ?? support),
         body_text: bodyText, gmail_message_id: m.messageId, gmail_thread_id: m.threadId, sent_at: sentAt, created_at: sentAt, attachments: files,
       });
-      if (!importing) {
+      // Simple desk: a team reply just takes the ticket off the list, so nobody is told about their own answer.
+      if (!importing && !(simple && outbound) && !(!outbound && ticket.thread_closed_at)) {
         const who = counterpart.name || email;
         if (!outbound) {
           await notifyTicket(db, ticket, reopened ? "reopened" : "customer_reply",

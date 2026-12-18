@@ -30,6 +30,18 @@ export const SORTS: Record<string, string> = {
 
 export const PER_PAGE = 30;
 
+/** Per-organization choices (organizations.settings). */
+export type OrgSettings = {
+  /** Unresolved tickets only; a team reply resolves; a subject ending in ".." closes the thread; dashboard by type. */
+  simple_desk?: boolean;
+  /** Ticket type ids shown as boxes on that dashboard. */
+  dashboard_types?: string[];
+};
+
+const endsInTwoDots = (s: string | null | undefined) => /(^|[^.])\.\.\s*$/.test(s ?? "");
+/** The team's code word: a reply whose subject ends in exactly ".." (and the ticket's own subject doesn't). */
+export const closesThread = (subject?: string | null, ticketSubject?: string | null) => endsInTwoDots(subject) && !endsInTwoDots(ticketSubject);
+
 export const isUnresolved = (s: string) => (UNRESOLVED as readonly string[]).includes(s);
 
 type DueFields = {
@@ -107,6 +119,7 @@ export function statusPatch(from: string, to: string, now = new Date().toISOStri
     p.reopened_at = now;
     p.resolved_at = null;
     p.closed_at = null;
+    p.thread_closed_at = null; // reopening by hand lets the thread in again
   }
   return p;
 }

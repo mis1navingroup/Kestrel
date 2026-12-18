@@ -13,6 +13,25 @@ const iso = (v: string | null, field: string) => {
   return new Date(v).toISOString();
 };
 
+/** Custom fields: cf_<field id>=value (dropdowns take several, comma-separated; text matches part of the value). */
+export async function customFilters(db: Ctx["db"], sp: URLSearchParams) {
+  const cf = [...sp.keys()].filter((k) => k.startsWith("cf_") && sp.get(k)?.trim());
+  const defs = cf.length ? (await db.from("ticket_fields").select("id, kind")).data ?? [] : [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the filter chain changes builder types as it goes
+  return (q: any) => {
+    for (const k of cf) {
+      const f = defs.find((x: { id: string }) => x.id === k.slice(3));
+      if (!f) continue;
+      const v = sp.get(k)!.trim(), col = `custom->>${f.id}`;
+      if (f.kind === "dropdown") q = q.in(col, v.split(",").map((x) => x.trim()).filter(Boolean));
+      else if (f.kind === "text") q = q.ilike(col, `%${v.replace(/[%_\\]/g, " ")}%`);
+      else if (f.kind === "checkbox") q = v === "true" ? q.eq(col, "true") : q.or(`${col}.is.null,${col}.eq.false`);
+      else q = q.eq(col, v);
+    }
+    return q;
+  };
+}
+
 export async function ticketQuery(ctx: Ctx, sp: URLSearchParams, { paged }: { paged: boolean }) {
   const view = VIEWS[sp.get("view") ?? ""] ? sp.get("view")! : "unresolved";
   const now = new Date().toISOString();
@@ -60,21 +79,7 @@ export async function ticketQuery(ctx: Ctx, sp: URLSearchParams, { paged }: { pa
     if (from) q = q.gte(col, from);
     if (to) q = q.lt(col, to);
   }
-  // Custom fields: cf_<field id>=value (dropdowns take several, comma-separated; text matches part of the value).
-  const cf = [...sp.keys()].filter((k) => k.startsWith("cf_"));
-  if (cf.length) {
-    const { data: defs } = await ctx.db.from("ticket_fields").select("id, kind");
-    for (const k of cf) {
-      const f = (defs ?? []).find((x: { id: string }) => x.id === k.slice(3));
-      const v = (sp.get(k) ?? "").trim();
-      if (!f || !v) continue;
-      const col = `custom->>${f.id}`;
-      if (f.kind === "dropdown") q = q.in(col, v.split(",").map((x) => x.trim()).filter(Boolean));
-      else if (f.kind === "text") q = q.ilike(col, `%${v.replace(/[%_\\]/g, " ")}%`);
-      else if (f.kind === "checkbox") q = v === "true" ? q.eq(col, "true") : q.or(`${col}.is.null,${col}.eq.false`);
-      else q = q.eq(col, v);
-    }
-  }
+  q = (await customFilters(ctx.db, sp))(q);
   const since = iso(sp.get("created_after"), "created_after");
   if (since) q = q.gte("created_at", since);
 

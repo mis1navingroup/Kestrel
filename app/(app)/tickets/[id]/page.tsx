@@ -50,6 +50,7 @@ export default function TicketPage() {
 
   const c = d.data.contact;
   const sla = slaLabel(t);
+  const simple = !!l.org.settings.simple_desk;
   const set = (patch: Record<string, unknown>) => act(() => api("PATCH", `/api/tickets/${id}`, patch), "Ticket updated");
   const send = async () => {
     const body = box.current?.value.trim();
@@ -58,7 +59,7 @@ export default function TicketPage() {
     const to = fwdTo.current?.value.trim();
     if (mode === "forward" && !to) { setBusy(false); fwdTo.current?.focus(); return; }
     const attachment = file && mode !== "note" ? { name: file.name, type: file.type, data: await toBase64(file) } : undefined;
-    const ok = await act(() => api("POST", `/api/tickets/${id}/messages`, { kind: mode, body, to: mode === "forward" ? to : undefined, cc: cc ?? undefined, bcc: bcc ?? undefined, attachment, status_after: mode === "forward" ? null : after || null }),
+    const ok = await act(() => api("POST", `/api/tickets/${id}/messages`, { kind: mode, body, to: mode === "forward" ? to : undefined, cc: cc ?? undefined, bcc: bcc ?? undefined, attachment, status_after: mode === "forward" || after === "close_thread" ? null : after || null, close_thread: mode === "reply" && after === "close_thread" }),
       mode === "note" ? "Note added" : mode === "forward" ? `Forwarded to ${to}` : `Reply emailed to ${c?.email ?? "the customer"}`);
     setBusy(false);
     if (ok && box.current) { box.current.value = ""; setFile(null); setCc(null); setBcc(null); }
@@ -123,7 +124,7 @@ export default function TicketPage() {
               <div className={`badge ${sla.overdue ? "b-over" : isUnresolved(t.status) ? "b-due" : "b-grey"}`}>{sla.text}</div>
             </div>
             <div className="small muted" style={{ margin: "6px 0 0 44px" }}>
-              #{t.ticket_number} · via {cap(t.channel)} · created {fmtDate(t.created_at)}{t.gmail_thread_id ? " · linked to a Gmail thread" : ""}{t.external_ref ? ` · Freshdesk #${t.external_ref}` : ""}{t.order_numbers?.length ? ` · Order ${t.order_numbers.join(", ")}` : ""}
+              #{t.ticket_number} · via {cap(t.channel)} · created {fmtDate(t.created_at)}{t.gmail_thread_id ? " · linked to a Gmail thread" : ""}{t.thread_closed_at ? " · thread closed, new emails are only stored here" : ""}{t.external_ref ? ` · Freshdesk #${t.external_ref}` : ""}{t.order_numbers?.length ? ` · Order ${t.order_numbers.join(", ")}` : ""}
             </div>
             <div className="tabs" role="tablist" style={{ margin: "12px 0 -17px 30px", border: 0 }}>
               <button className={`tab ${tab === "conv" ? "on" : ""}`} role="tab" onClick={() => setTab("conv")}>Conversation ({d.data.messages.length})</button>
@@ -173,7 +174,7 @@ export default function TicketPage() {
               <div className="row">
                 <label className="row small muted">then
                   <select style={{ width: "auto" }} value={after} onChange={(e) => setAfter(e.target.value)}>
-                    <option value="">keep status</option>{l.statuses.map((s) => <option key={s} value={s}>set {s === "pending" ? "on hold" : s}</option>)}</select></label>
+                    <option value="">{simple && mode === "reply" ? "resolve" : "keep status"}</option>{simple && mode === "reply" ? <option value="close_thread">resolve and close thread</option> : null}{l.statuses.map((s) => <option key={s} value={s}>set {s === "pending" ? "on hold" : s}</option>)}</select></label>
                 <button className="btn primary" disabled={busy || (mode === "reply" && !c?.email)} onClick={send}>{busy ? "Sending…" : mode === "note" ? "Add note" : mode === "forward" ? "Forward" : "Send"}</button>
               </div>
             </div>

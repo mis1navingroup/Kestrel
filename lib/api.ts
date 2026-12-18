@@ -13,7 +13,9 @@ export class HttpError extends Error {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Row = Record<string, any>;
 export type DB = Awaited<ReturnType<typeof createClient>>;
-export type Profile = { id: string; full_name: string | null; email: string | null; role: "admin" | "agent"; is_active: boolean; org_id: string };
+export type Profile = { id: string; full_name: string | null; email: string | null; role: "admin" | "agent"; is_active: boolean;
+  /** The organization open now (an admin with access can switch). */ org_id: string;
+  /** The organization this login belongs to. */ home_org_id: string };
 export type Ctx = { db: DB; me: Profile };
 
 type Handler<P> = (req: Request, ctx: Ctx, params: P) => Promise<unknown>;
@@ -25,10 +27,13 @@ export function route<P = Record<string, string>>(fn: Handler<P>) {
       const db = await createClient();
       const { data: { user } } = await db.auth.getUser();
       if (!user) throw new HttpError(401, "Not signed in");
-      const { data: me } = await db
-        .from("profiles").select("id, full_name, email, role, is_active, org_id").eq("id", user.id).single();
+      // current_org() is what every database policy uses, so the API and the policies can't disagree.
+      const [{ data: me }, { data: org }] = await Promise.all([
+        db.from("profiles").select("id, full_name, email, role, is_active, org_id").eq("id", user.id).single(),
+        db.rpc("current_org"),
+      ]);
       if (!me || !me.is_active) throw new HttpError(403, "Your account is disabled");
-      const out = await fn(req, { db, me: me as Profile }, await opts.params);
+      const out = await fn(req, { db, me: { ...me, org_id: org ?? me.org_id, home_org_id: me.org_id } as Profile }, await opts.params);
       return out instanceof Response ? out : NextResponse.json(out ?? { ok: true });
     } catch (e) {
       return errorResponse(e);

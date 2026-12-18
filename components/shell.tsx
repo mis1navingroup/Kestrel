@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, useApi, Icon, ago, type Any } from "@/components/kit";
+import type { OrgSettings } from "@/lib/tickets";
 import { NewTicketForm, ContactForm, CompanyForm, NewAgentForm } from "@/components/forms";
 
 const RELEASES = "https://github.com/mis1navingroup/Kestrel/releases/latest/download/";
@@ -15,8 +16,9 @@ const NOTIF_ICON: Record<string, string> = {
 };
 
 export type Lookups = {
-  me: { id: string; full_name: string | null; email: string | null; role: "admin" | "agent"; org_id: string };
-  org: { id: string; name: string };
+  me: { id: string; full_name: string | null; email: string | null; role: "admin" | "agent"; org_id: string; home_org_id: string };
+  org: { id: string; name: string; settings: OrgSettings };
+  orgs: { id: string; name: string }[];
   agents: { id: string; full_name: string | null; email: string | null; role: string; is_active: boolean }[];
   groups: { id: string; name: string }[];
   types: { id: string; name: string }[];
@@ -46,7 +48,7 @@ type UI = {
 const Ctx = createContext<UI>(null as unknown as UI);
 export const useUI = () => useContext(Ctx);
 export const agentName = (l: Lookups | undefined, id: string | null | undefined) =>
-  id ? l?.agents.find((a) => a.id === id)?.full_name || l?.agents.find((a) => a.id === id)?.email || "Unknown agent" : null;
+  id ? l?.agents.find((a) => a.id === id)?.full_name || l?.agents.find((a) => a.id === id)?.email || (l?.me.id === id ? l.me.full_name || l.me.email : null) || "Unknown agent" : null;
 
 /** Sets the top bar title for the current screen. */
 export function useTitle(node: React.ReactNode, deps: unknown[] = []) {
@@ -200,7 +202,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <div className="col">
           <header className="top">
             <div className="title grow">{title}</div>
-            {lk.data ? <span className="badge b-grey hide-sm" title="Your organization">{lk.data.org.name}</span> : null}
+            {lk.data && lk.data.orgs.length > 1 ? (
+              <select aria-label="Company" title="Switch company" style={{ width: "auto", fontWeight: 600 }} value={lk.data.org.id}
+                onChange={async (e) => {
+                  try { await api("POST", "/api/organizations/switch", { org_id: e.target.value }); sessionStorage.clear(); window.location.href = "/dashboard"; }
+                  catch (err) { toast((err as Error).message, true); }
+                }}>
+                {lk.data.orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+            ) : lk.data ? <span className="badge b-grey hide-sm" title="Your organization">{lk.data.org.name}</span> : null}
             {sync.error ? <span className="badge b-over" title={sync.error}>Gmail sync failing</span> : null}
             <button className="btn" onClick={newMenu} aria-haspopup="menu"><Icon name="plus" /><span className="hide-sm">New</span><Icon name="down" /></button>
             <span className="sep hide-sm" />

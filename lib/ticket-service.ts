@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { classifyPriority, dueDates, type Priority } from "@/lib/tickets";
 import { composioExecute, composioUpload, type ComposioCreds } from "@/lib/composio";
+import { guessPlace } from "@/lib/place-guess";
 import { guessType } from "@/lib/ticket-type-guess";
 import type { FileRef } from "@/lib/ingest-text";
 
@@ -59,6 +60,10 @@ export async function createTicket(db: Db, t: NewTicket) {
     const guessed = guessType(t.subject, t.body, types.map((x) => x.name));
     typeId = types.find((x) => x.name === guessed)?.id ?? null;
   }
+  // Location and Zone, for organizations that have those fields.
+  let fq = db.from("ticket_fields").select("id, label, kind, options").eq("kind", "dropdown").in("label", ["Location", "Zone"]);
+  if (t.org_id) fq = fq.eq("org_id", t.org_id);
+  const custom = guessPlace(t.subject, t.body, (await fq).data ?? []);
   const due = policy ? dueDates(createdAt, policy) : { first_response_due_at: null, resolution_due_at: null };
 
   const { data: ticket, error } = await db
@@ -73,6 +78,7 @@ export async function createTicket(db: Db, t: NewTicket) {
       assignee_id: t.assignee_id || null,
       group_id: t.group_id || null,
       type_id: typeId,
+      custom,
       created_by: t.created_by || null,
       gmail_thread_id: t.gmail?.thread_id ?? null,
       gmail_last_message_id: t.gmail?.message_id ?? null,

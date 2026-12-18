@@ -9,7 +9,7 @@ type P = { id: string };
 // GET /api/tickets/:id — ticket, contact + company, conversation, full history
 export const GET = route<P>(async (_req, { db }, { id }) => {
   uuid(id, "Ticket", { required: true });
-  const ticket = must(await db.from("tickets").select(TICKET_COLUMNS + ", contact_id, created_by, reopened_at, closed_at").eq("id", id).single(), "Ticket not found") as Record<string, unknown> & { contact_id: string | null };
+  const ticket = must(await db.from("tickets").select(TICKET_COLUMNS + ", contact_id, created_by, reopened_at, closed_at, thread_closed_at").eq("id", id).single(), "Ticket not found") as Record<string, unknown> & { contact_id: string | null };
   const [messages, events, auditRows, contact, others] = await Promise.all([
     db.from("messages").select("id, direction, is_internal_note, author_profile_id, from_email, to_email, body_text, sent_at, created_at, gmail_message_id, recovered, cc, attachments")
       .eq("ticket_id", id).order("created_at"),

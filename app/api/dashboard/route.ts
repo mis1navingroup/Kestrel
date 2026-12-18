@@ -1,7 +1,8 @@
 import { route, must, HttpError } from "@/lib/api";
+import { customFilters } from "@/lib/ticket-query";
 import { UNRESOLVED } from "@/lib/tickets";
 
-// GET /api/dashboard?day_start=<local midnight ISO>&channel=
+// GET /api/dashboard?day_start=<local midnight ISO>&channel=&cf_<field id>=
 // Counts come from the database; the browser buckets timestamps into its own time zone.
 export const GET = route(async (req, { db }) => {
   const sp = new URL(req.url).searchParams;
@@ -12,13 +13,16 @@ export const GET = route(async (req, { db }) => {
   const yesterday = new Date(dayStart.getTime() - 86_400_000).toISOString();
   const now = new Date().toISOString();
   const channel = sp.get("channel");
+  const custom = await customFilters(db, sp);
 
   const base = () => {
     const q = db.from("tickets").select("id", { count: "exact", head: true }).in("status", UNRESOLVED);
+    custom(q); // filters are added to q in place
     return channel ? q.eq("channel", channel) : q;
   };
   const rows = (cols: string) => {
     const q = db.from("tickets").select(cols);
+    custom(q);
     return channel ? q.eq("channel", channel) : q;
   };
 
@@ -35,7 +39,7 @@ export const GET = route(async (req, { db }) => {
     rows("created_at").gte("created_at", yesterday).limit(5000),
     rows("resolved_at, resolution_due_at, assignee_id").gte("resolved_at", dayStart.toISOString()).limit(5000),
     rows("created_at, first_responded_at").gte("first_responded_at", dayStart.toISOString()).limit(5000),
-    rows("assignee_id, status, first_responded_at, first_response_due_at, resolution_due_at").in("status", UNRESOLVED).limit(10000),
+    rows("assignee_id, type_id, status, first_responded_at, first_response_due_at, resolution_due_at").in("status", UNRESOLVED).limit(10000),
   ]);
   for (const r of [unresolved, overdue, dueToday, open, pending, unassigned]) if (r.error) throw new HttpError(400, r.error.message);
 

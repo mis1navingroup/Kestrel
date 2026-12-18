@@ -1,9 +1,9 @@
 import { route, readJson, text, oneOf, uuid, audit, must, HttpError } from "@/lib/api";
 import { sendEmailReply, findGmailThread, notifyTicket, type Attachment } from "@/lib/ticket-service";
 import { inboxFor } from "@/lib/inbox";
-import { STATUSES, statusPatch } from "@/lib/tickets";
+import { STATUSES, statusPatch, type OrgSettings } from "@/lib/tickets";
 
-// POST /api/tickets/:id/messages {kind: "reply"|"note"|"forward", body, to? (forward only), cc?, bcc?, attachment?: {name, type, data (base64)}, status_after?}
+// POST /api/tickets/:id/messages {kind: "reply"|"note"|"forward", body, to? (forward only), cc?, bcc?, attachment?: {name, type, data (base64)}, status_after?, close_thread? (reply)}
 // A forward emails the conversation to someone else (a courier, a colleague) as a new email; the customer is not copied.
 // A reply is emailed to the customer through the connected Gmail account first;
 // it is only saved if the email actually went out.
@@ -88,13 +88,18 @@ export const POST = route<{ id: string }>(async (req, ctx, { id }) => {
     const patch: Record<string, unknown> = { last_agent_msg_at: now };
     if (!t.first_responded_at) patch.first_responded_at = now;
     if (!t.gmail_thread_id && sent.threadId) patch.gmail_thread_id = sent.threadId; // customer's answer will thread here
-    if (!t.assignee_id) patch.assignee_id = ctx.me.id;
+    if (!t.assignee_id && ctx.me.org_id === ctx.me.home_org_id) patch.assignee_id = ctx.me.id; // not an admin visiting from another organization
+    // Simple desk: a reply resolves the ticket unless the agent picks a status; it can also close the thread for good.
+    const simple = !!((await ctx.db.from("organizations").select("settings").eq("id", ctx.me.org_id).single()).data?.settings as OrgSettings | undefined)?.simple_desk;
+    const closeThread = simple && b.close_thread === true;
+    const next = closeThread ? "resolved" : statusAfter ?? (simple ? "resolved" : null);
     // A reply keeps the ticket's status unless the agent picks one (as in Freshdesk: replies leave tickets Open).
-    if (statusAfter && statusAfter !== t.status) Object.assign(patch, statusPatch(t.status, statusAfter, now));
+    if (next && next !== t.status) Object.assign(patch, statusPatch(t.status, next, now));
     else if (t.status === "new") patch.status = "open";
-    await ctx.db.from("tickets").update(patch).eq("id", id);
+    if (closeThread) patch.thread_closed_at = now;
+    must(await ctx.db.from("tickets").update(patch).eq("id", id).select("id").single());
     await ctx.db.from("ticket_events").insert({ ticket_id: id, actor_profile_id: ctx.me.id, event_type: "reply", detail: { message_id: msg.id, to } });
-    await audit(ctx, "ticket", id, "reply", { status: t.status }, { message_id: msg.id, to, status: patch.status });
+    await audit(ctx, "ticket", id, "reply", { status: t.status }, { message_id: msg.id, to, status: patch.status, ...(closeThread ? { thread_closed: true } : {}) });
     await notifyTicket(ctx.db, t, "agent_reply", `${who} replied on #${t.ticket_number}`, body, ctx.me.id);
     return { ok: true, message_id: msg.id };
   }

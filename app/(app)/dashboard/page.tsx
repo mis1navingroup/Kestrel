@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
-import { useApi, Icon, Avatar, Loading, ErrorBox, duration, cap, localMidnight, qs, type Any } from "@/components/kit";
+import { api, useApi, Icon, Avatar, Loading, ErrorBox, duration, cap, localMidnight, qs, type Any } from "@/components/kit";
 import { useUI, useTitle } from "@/components/shell";
 import { isOverdue } from "@/lib/tickets";
 
@@ -13,30 +13,65 @@ export default function Dashboard() {
   const path = usePathname();
   const sp = useSearchParams();
   const router = useRouter();
-  const { lookups: l, version } = useUI();
+  const { lookups: l, version, modal, closeAll, act, reloadLookups } = useUI();
   const workload = path.endsWith("/workload");
   const channel = sp.get("channel") ?? "";
   const dayStart = useMemo(() => localMidnight(), []);
-  const d = useApi<Any>(`/api/dashboard${qs({ day_start: dayStart.toISOString(), channel, v: version })}`);
+  // Simple desk: boxes per ticket type, filtered by the organization's own dropdown fields instead of the source.
+  const simple = !!l?.org.settings.simple_desk;
+  const dropdowns = simple ? l!.fields.filter((f) => f.kind === "dropdown") : [];
+  const picked: Record<string, string> = simple ? Object.fromEntries(dropdowns.map((f) => [`cf_${f.id}`, sp.get(`cf_${f.id}`) ?? ""])) : { channel };
+  const d = useApi<Any>(!l ? null : `/api/dashboard${qs({ day_start: dayStart.toISOString(), ...picked, v: version })}`);
   useTitle(<span className="t">{workload ? "Agent workload" : "Dashboard"}</span>, [workload]);
 
-  const ticketLink = (p: Record<string, string>) => `/tickets${qs({ ...p, channel })}`;
+  const ticketLink = (p: Record<string, string>) => `/tickets${qs({ ...p, ...picked })}`;
+  const shown = (l?.types ?? []).filter((t) => l!.org.settings.dashboard_types?.includes(t.id));
+  const chooseTypes = () => modal(<>
+    <h2>Types on the dashboard</h2>
+    <p className="small muted">Everyone in {l!.org.name} sees these. Types you leave out are counted under &quot;Everything else&quot;.</p>
+    <form className="stack" onSubmit={async (e) => {
+      e.preventDefault();
+      const dashboard_types = new FormData(e.currentTarget).getAll("type");
+      if (await act(() => api("PATCH", "/api/organizations/settings", { dashboard_types }), "Dashboard saved")) { reloadLookups(); closeAll(); }
+    }}>
+      {l!.types.map((t) => <label key={t.id} className="row" style={{ gap: 8 }}><input type="checkbox" name="type" value={t.id} defaultChecked={shown.some((x) => x.id === t.id)} />{t.name}</label>)}
+      <div className="actions"><button type="button" className="btn" onClick={closeAll}>Cancel</button><button className="btn primary">Save</button></div>
+    </form>
+  </>);
+  const typeBoxes = () => {
+    const n = (id: string | null) => d.data.workload.filter((t: Any) => (t.type_id ?? null) === id).length;
+    const rest = [...l!.types.filter((t) => !shown.includes(t)).map((t) => t.id), "none"];
+    const box = (key: string, label: string, count: number, type?: string) => (
+      <Link key={key} className={`card kpi ${count ? "" : "zero"}`} href={ticketLink(type ? { type } : {})}><div>{label}</div><div className="n">{count}</div></Link>
+    );
+    return <>
+      {shown.map((t) => box(t.id, t.name, n(t.id), t.id))}
+      {box("rest", "Everything else", rest.reduce((a, id) => a + n(id === "none" ? null : id), 0), rest.join(","))}
+    </>;
+  };
   const nav = (
     <div className="card dnav">
       <div className="small muted" style={{ fontWeight: 600, padding: "4px 12px 8px" }}>Dashboards</div>
-      <Link href={`/dashboard${qs({ channel })}`} className={workload ? "" : "on"}>Overview {workload ? null : <Icon name="check" />}</Link>
-      <Link href={`/dashboard/workload${qs({ channel })}`} className={workload ? "on" : ""}>Agent workload {workload ? <Icon name="check" /> : null}</Link>
+      <Link href={`/dashboard${qs(picked)}`} className={workload ? "" : "on"}>Overview {workload ? null : <Icon name="check" />}</Link>
+      <Link href={`/dashboard/workload${qs(picked)}`} className={workload ? "on" : ""}>Agent workload {workload ? <Icon name="check" /> : null}</Link>
     </div>
   );
   const filter = (
     <div className="card row wrap" style={{ padding: "10px 16px", marginBottom: 12 }}>
       <Icon name="filter" />
-      <label className="row small muted">Source
+      {simple ? dropdowns.map((f) => (
+        <label key={f.id} className="row small muted">{f.label}
+          <select style={{ width: "auto" }} value={picked[`cf_${f.id}`]} onChange={(e) => router.replace(`${path}${qs({ ...picked, [`cf_${f.id}`]: e.target.value })}`)}>
+            <option value="">All</option>{f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        </label>
+      )) : <label className="row small muted">Source
         <select style={{ width: "auto" }} value={channel} onChange={(e) => router.replace(`${path}${qs({ channel: e.target.value })}`)}>
           <option value="">All sources</option>
           {l?.channels.map((c) => <option key={c} value={c}>{cap(c)}</option>)}
         </select>
-      </label>
+      </label>}
+      {simple && !workload && l!.me.role === "admin" ? <button className="btn sm" style={{ marginLeft: "auto" }} onClick={chooseTypes}><Icon name="settings" />Choose types</button> : null}
     </div>
   );
 
@@ -78,7 +113,7 @@ export default function Dashboard() {
     body = (
       <>
         <div className="kpis">
-          {KPIS.map(([label, view]) => (
+          {simple ? typeBoxes() : KPIS.map(([label, view]) => (
             <Link key={view} className={`card kpi ${kpis[view] ? "" : "zero"}`} href={ticketLink({ view, ...(view === "duetoday" ? { day_end: new Date(t0 + 86_400_000).toISOString() } : {}) })}>
               <div>{label}</div><div className="n">{kpis[view]}</div>
             </Link>

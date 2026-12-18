@@ -39,6 +39,8 @@ export const POST = route(async (req, ctx) => {
     const { data: u, error: ue } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name, org_id: org.id } });
     if (ue || !u.user) throw new Error(ue?.message ?? "Could not create the login");
     await admin.from("profiles").update({ full_name, email, role: "admin", org_id: org.id }).eq("id", u.user.id);
+    // Whoever sets it up can switch to it (and back).
+    await admin.from("org_access").upsert([org.id, ctx.me.home_org_id].map((org_id) => ({ profile_id: ctx.me.id, org_id })), { onConflict: "profile_id,org_id", ignoreDuplicates: true });
   } catch (e) {
     await admin.from("organizations").delete().eq("id", org.id); // nothing half-made is left behind
     throw new HttpError(400, e instanceof Error ? e.message : "Could not create the organization");
