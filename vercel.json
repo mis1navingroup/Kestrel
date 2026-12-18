@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["bom1"],
   "schedules": {
     "inbox-sync": { "schedule": "*/15 * * * *", "path": "/api/ingest", "requestMethod": "GET" }
   }
