@@ -7,7 +7,7 @@ import { composioExecute } from "@/lib/composio";
 import { allInboxes, type Inbox } from "@/lib/inbox";
 import { isBlocked, closesThread, type OrgSettings } from "@/lib/tickets";
 import { createTicket, notifyTicket } from "@/lib/ticket-service";
-import { replyRefs, freshdeskRef, orderNumbers, messageBody, splitQuote, quoteDate, quoteSender, cleanBody, gmailAttachments } from "@/lib/ingest-text";
+import { headerValue, replyRefs, freshdeskRef, orderNumbers, messageBody, splitQuote, quoteDate, quoteSender, cleanBody, gmailAttachments } from "@/lib/ingest-text";
 
 type GmailMessage = {
   messageId: string;
@@ -233,7 +233,12 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
       if (outbound) {
         Object.assign(patch, { last_agent_msg_at: sentAt, ...(ticket.first_responded_at ? {} : { first_responded_at: sentAt }) });
         const close = simple && closesThread(m.subject, ticket.subject);
-        const answered = simple && !["resolved", "closed"].includes(ticket.status) && (!ticket.last_customer_msg_at || Date.parse(ticket.last_customer_msg_at) <= ts);
+        let answered = simple && !["resolved", "closed"].includes(ticket.status) && (!ticket.last_customer_msg_at || Date.parse(ticket.last_customer_msg_at) <= ts);
+        if (answered) { // forwarding it to a colleague is not an answer: it must reach someone who wrote in this conversation
+          const { data: wrote } = await db.from("messages").select("from_email").eq("ticket_id", ticket.id).eq("direction", "inbound");
+          const reached = `${m.to ?? ""} ${headerValue(m.payload, "to")} ${headerValue(m.payload, "cc")}`.toLowerCase();
+          answered = !wrote?.length || wrote.some((w) => w.from_email && reached.includes(w.from_email.toLowerCase()));
+        }
         if (close || answered) {
           if (!["resolved", "closed"].includes(ticket.status)) {
             Object.assign(patch, { status: "resolved", resolved_at: sentAt });

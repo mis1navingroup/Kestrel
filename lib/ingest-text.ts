@@ -5,12 +5,13 @@ import { htmlToText } from "./matcher.ts";
 export const emailText = (raw: string) => (/<(html|body|div|table|td|p|br)\b/i.test(raw) ? htmlToText(raw).text : raw);
 
 type Part = { mimeType?: string; filename?: string; headers?: { name: string; value: string }[]; body?: { data?: string; attachmentId?: string; size?: number }; parts?: Part[] };
+export const headerValue = (payload: Part | undefined, name: string) => (payload?.headers ?? []).find((x) => x.name.toLowerCase() === name)?.value ?? "";
+
 /** Message-IDs this email answers: its direct parent, the thread's first email and the latest ones in between. */
 export function replyRefs(payload?: Part): string[] {
-  const h = (n: string) => (payload?.headers ?? []).find((x) => x.name.toLowerCase() === n)?.value ?? "";
   const ids = (s: string) => [...s.matchAll(/<([^<>\s]+)>/g)].map((x) => x[1]);
-  const refs = ids(h("references"));
-  return [...new Set([...ids(h("in-reply-to")), ...refs.slice(0, 1), ...refs.slice(-3)])];
+  const refs = ids(headerValue(payload, "references"));
+  return [...new Set([...ids(headerValue(payload, "in-reply-to")), ...refs.slice(0, 1), ...refs.slice(-3)])];
 }
 
 export type FileRef = { name: string; type: string; size: number; gmail_attachment_id?: string; storage_path?: string };

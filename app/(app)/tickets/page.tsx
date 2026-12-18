@@ -55,6 +55,11 @@ export default function Tickets() {
     const r = await act(() => api("POST", "/api/tickets/bulk", { ids: [...selected], action, value }));
     if (r) { setSelected(new Set()); }
   };
+  const block = async (ids: string[]) => {
+    const who = [...new Set(rows.filter((t) => ids.includes(t.id)).map((t) => t.contacts?.email).filter(Boolean))];
+    if (!confirm(`Block ${who.join(", ") || "this sender"}?\n\nTheir tickets leave this list and their emails never make tickets again. An admin can unblock them in Settings.`)) return;
+    if (await act(() => api("POST", "/api/tickets/bulk", { ids, action: "block" }), `Blocked ${who.join(", ")}`)) setSelected(new Set());
+  };
   const toggle = (id: string, on: boolean) => setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
 
   const cards = rows.map((t) => {
@@ -84,6 +89,7 @@ export default function Tickets() {
               <option value="">— Unassigned</option>{l?.agents.map((a) => <option key={a.id} value={a.id} disabled={!a.is_active}>{a.full_name || a.email}</option>)}</select></label>
           <label className="mini"><Icon name="status" />
             <select aria-label="Status" value={t.status} onChange={(e) => setT(t.id, { status: e.target.value })}>{l?.statuses.map((s) => <option key={s} value={s}>{cap(s)}</option>)}</select></label>
+          {simple ? <button className="btn sm ghost" style={{ justifyContent: "flex-start" }} title={`Block ${t.contacts?.email ?? "sender"}`} onClick={() => block([t.id])}><Icon name="x" />Block</button> : null}
         </div>
       </div>
     );
@@ -114,6 +120,7 @@ export default function Tickets() {
               {l?.agents.filter((a) => a.is_active).map((a) => <option key={a.id} value={a.id}>{a.full_name || a.email}</option>)}</select>
             <select style={{ width: "auto" }} value="" onChange={(e) => e.target.value && bulk("status", e.target.value)}>
               <option value="">Set status…</option>{l?.statuses.map((s) => <option key={s} value={s}>{cap(s)}</option>)}</select>
+            {simple ? <button className="btn sm" onClick={() => block([...selected])}><Icon name="x" />Block senders</button> : null}
             {l?.me.role === "admin" ? <button className="btn sm danger" onClick={() => bulk("delete")}><Icon name="trash" />Delete</button> : null}
             <button className="btn sm ghost" onClick={() => setSelected(new Set())}>Clear</button>
           </div>

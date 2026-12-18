@@ -108,6 +108,10 @@ export default function TicketPage() {
           <button className="btn sm" onClick={() => openComposer("note")}><Icon name="file" />Note</button>
           <button className="btn sm" onClick={() => openComposer("forward")}><Icon name="right" />Forward</button>
           {t.status !== "closed" ? <button className="btn sm" onClick={() => set({ status: "closed" })}><Icon name="check" />Close</button> : null}
+          {simple && c?.email ? <button className="btn sm" onClick={async () => {
+            if (!confirm(`Block ${c.email}?\n\nTheir tickets leave the list and their emails never make tickets again. An admin can unblock them in Settings.`)) return;
+            if (await act(() => api("POST", "/api/tickets/bulk", { ids: [id], action: "block" }), `Blocked ${c.email}`)) router.push("/tickets");
+          }}><Icon name="x" />Block</button> : null}
           <details className="more"><summary className="btn sm" aria-label="More actions">⋮</summary>
             <div className="card more-menu">
               <button className="linkish" onClick={() => window.print()}>Print</button>

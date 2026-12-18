@@ -2,3 +2,7 @@ desktop
 backups
 logs
 prototype
+
+.env
+.env.*
+*.log
