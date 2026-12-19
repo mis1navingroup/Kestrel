@@ -149,11 +149,11 @@ test("block list matches an address or a whole domain", () => {
   assert.equal(isBlocked("x@adani.com", ["y@adani.com"]), false);
 });
 
-test("two full stops at the end of the team's subject close the thread", () => {
-  assert.ok(closesThread("Re: Salary issue..", "Salary issue"));
-  assert.ok(closesThread("Re: Salary issue .. ", "Salary issue"));
-  for (const s of ["Re: Salary issue", "Re: Salary issue.", "Re: Salary issue...", "Re: a..b", null]) assert.ok(!closesThread(s, "Salary issue"), String(s));
-  assert.ok(!closesThread("Re: Please help..", "Please help.."), "the customer's own dots don't count");
+test("three full stops at the end of a line of the team's reply close the thread", () => {
+  const sign = "\n\nRegards,\nKalgi Shah\nPrint only if necessary.. Save Paper..";
+  for (const s of ["Done...", "Dear Sir,\nSalary is paid...  ", "Done\n...", "Paid…", "Paid...\r"]) assert.ok(closesThread(s + sign), s);
+  for (const s of ["Done", "Done.", "Done..", "Done....", "Wait... we are checking", "", "Ok\n> please help...", "Ok\nFrom: a@b.co\nplease help...", "Ok\n---------- Forwarded message ---------\nhelp..."]) assert.ok(!closesThread(s + sign), s);
+  assert.ok(!closesThread(null));
 });
 
 test("location and zone come from the place named, not from signatures", () => {

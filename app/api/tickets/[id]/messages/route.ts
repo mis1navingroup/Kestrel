@@ -2,7 +2,7 @@ import { route, readJson, text, oneOf, uuid, audit, must, HttpError } from "@/li
 import { sendEmailReply, findGmailThread, notifyTicket } from "@/lib/ticket-service";
 import { attachmentFrom, emailList } from "@/lib/email-input";
 import { inboxFor } from "@/lib/inbox";
-import { STATUSES, statusPatch, type OrgSettings } from "@/lib/tickets";
+import { STATUSES, closesThread, statusPatch, type OrgSettings } from "@/lib/tickets";
 
 // POST /api/tickets/:id/messages {kind: "reply"|"note"|"forward", body, to? (forward only), cc?, bcc?, attachment?: {name, type, data (base64)}, status_after?, close_thread? (reply)}
 // A forward emails the conversation to someone else (a courier, a colleague) as a new email; the customer is not copied.
@@ -79,7 +79,7 @@ export const POST = route<{ id: string }>(async (req, ctx, { id }) => {
     if (!t.assignee_id && ctx.me.org_id === ctx.me.home_org_id) patch.assignee_id = ctx.me.id; // not an admin visiting from another organization
     // Simple desk: a reply resolves the ticket unless the agent picks a status; it can also close the thread for good.
     const simple = !!((await ctx.db.from("organizations").select("settings").eq("id", ctx.me.org_id).single()).data?.settings as OrgSettings | undefined)?.simple_desk;
-    const closeThread = simple && b.close_thread === true;
+    const closeThread = simple && (b.close_thread === true || closesThread(body));
     const next = closeThread ? "resolved" : statusAfter ?? (simple ? "resolved" : null);
     // A reply keeps the ticket's status unless the agent picks one (as in Freshdesk: replies leave tickets Open).
     if (next && next !== t.status) Object.assign(patch, statusPatch(t.status, next, now));

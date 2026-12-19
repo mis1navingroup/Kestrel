@@ -71,13 +71,6 @@ async function linkedTicket(db: ReturnType<typeof createAdminClient>, inbox: Inb
   return (data?.tickets ?? null) as unknown as { id: string; thread_closed_at: string | null } | null;
 }
 
-/** Fallback for a ".." reply without those headers: that person's latest ticket with the same subject. */
-async function sameSubjectTicket(db: ReturnType<typeof createAdminClient>, org: string, email: string, subject: string): Promise<string | null> {
-  const plain = (s: string | null) => (s ?? "").replace(/^((re|fw|fwd)\s*:\s*)+/i, "").replace(/[.\s]+$/, "").toLowerCase();
-  const { data } = await db.from("tickets").select("id, subject, contacts!inner(email)").eq("org_id", org).eq("contacts.email", email).order("created_at", { ascending: false }).limit(50);
-  return (data ?? []).find((t) => plain(t.subject) === plain(subject))?.id ?? null;
-}
-
 type IngestOpts = {
   /** Only this organization's inbox (the Sync button and history import). */
   orgId?: string;
@@ -176,12 +169,11 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
       ticketId = data?.id ?? null;
     }
 
-    // Gmail starts a new thread when a reply's subject is changed (the ".." code word does that): follow the
+    // Gmail starts a new thread when a reply's subject is changed: follow the
     // reply's own link to the email it answers. Customers' split-off emails only join a thread that was closed.
     if (!ticketId && simple) {
       const linked = await linkedTicket(db, inbox, org, m);
       if (linked && (outbound || linked.thread_closed_at)) ticketId = linked.id;
-      if (!ticketId && outbound && closesThread(m.subject)) ticketId = await sameSubjectTicket(db, org, email, m.subject ?? "");
     }
 
     const repliesToCustomer = !!(outbound && quote.quoted && quote.header && quoteSender(quote.header) === email);
@@ -232,7 +224,8 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
       };
       if (outbound) {
         Object.assign(patch, { last_agent_msg_at: sentAt, ...(ticket.first_responded_at ? {} : { first_responded_at: sentAt }) });
-        const close = simple && closesThread(m.subject, ticket.subject);
+        const ownWords = quote.header && quote.body === fullText.trim() ? "" : quote.body; // nothing typed above the quote
+        const close = simple && closesThread(ownWords);
         let answered = simple && !["resolved", "closed"].includes(ticket.status) && (!ticket.last_customer_msg_at || Date.parse(ticket.last_customer_msg_at) <= ts);
         if (answered) { // forwarding it to a colleague is not an answer: it must reach someone who wrote in this conversation
           const { data: wrote } = await db.from("messages").select("from_email").eq("ticket_id", ticket.id).eq("direction", "inbound");

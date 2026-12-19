@@ -36,7 +36,7 @@ export const PER_PAGE = 30;
 
 /** Per-organization choices (organizations.settings). */
 export type OrgSettings = {
-  /** Unresolved tickets only; a team reply resolves; a subject ending in ".." closes the thread; dashboard by type. */
+  /** Unresolved tickets only; a team reply resolves; a reply line ending in "..." closes the thread; dashboard by type. */
   simple_desk?: boolean;
   /** Ticket type ids shown as boxes on that dashboard. */
   dashboard_types?: string[];
@@ -44,9 +44,9 @@ export type OrgSettings = {
   contact_form?: "on" | "freshdesk";
 };
 
-const endsInTwoDots = (s: string | null | undefined) => /(^|[^.])\.\.\s*$/.test(s ?? "");
-/** The team's code word: a reply whose subject ends in exactly ".." (and the ticket's own subject doesn't). */
-export const closesThread = (subject?: string | null, ticketSubject?: string | null) => endsInTwoDots(subject) && !endsInTwoDots(ticketSubject);
+/** The team's code word: a line of their own reply ends in exactly "..." (phones may turn it into "…"). Quoted emails below don't count. */
+export const closesThread = (reply?: string | null) =>
+  /(^|[^.…])(\.\.\.|…)[^\S\n]*$/m.test((reply ?? "").split(/^[^\S\n]*(?:>|\*?From:|-{2,}[^\S\n]*(?:Original|Forwarded))/im)[0]);
 
 export const isUnresolved = (s: string) => (UNRESOLVED as readonly string[]).includes(s);
 
