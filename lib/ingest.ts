@@ -225,8 +225,10 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
 
     if (ticketId) {
       const { data: ticket } = await db
-        .from("tickets").select("id, ticket_number, subject, status, assignee_id, first_responded_at, external_ref, order_numbers, last_customer_msg_at, thread_closed_at, channel, priority, resolution_due_at, recipients").eq("id", ticketId).single();
+        .from("tickets").select("id, ticket_number, subject, status, assignee_id, first_responded_at, external_ref, order_numbers, last_customer_msg_at, thread_closed_at, channel, priority, resolution_due_at, recipients, type_id").eq("id", ticketId).single();
       if (!ticket) continue;
+      // Information-only conversations (a bank's daily alerts share one thread): new alerts are kept, nothing reopens.
+      const quietThread = !!ticket.thread_closed_at || !!(ticket.type_id && settings?.auto_resolve_types?.includes(ticket.type_id));
       let reopened = false;
       const patch: Record<string, unknown> = {
         gmail_last_message_id: m.messageId,
@@ -251,7 +253,7 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
           }
           if (close) patch.thread_closed_at = sentAt;
         } else if (ticket.status === "new") patch.status = "open"; // a reply keeps the status, as in Freshdesk
-      } else if (!ticket.thread_closed_at) { // closed thread: the email is kept on the ticket, nothing else happens
+      } else if (!quietThread) { // closed or information-only thread: the email is kept on the ticket, nothing else happens
         patch.last_customer_msg_at = sentAt;
         if (ticket.status === "resolved" || ticket.status === "closed") {
           reopened = true;
@@ -269,7 +271,7 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
         body_text: bodyText, gmail_message_id: m.messageId, gmail_thread_id: m.threadId, sent_at: sentAt, created_at: sentAt, attachments: files,
       });
       // Simple desk: a team reply just takes the ticket off the list, so nobody is told about their own answer.
-      if (!importing && !(simple && outbound) && !(!outbound && ticket.thread_closed_at)) {
+      if (!importing && !(simple && outbound) && !(!outbound && quietThread)) {
         const who = counterpart.name || email;
         if (!outbound) {
           await notifyTicket(db, ticket, reopened ? "reopened" : "customer_reply",
