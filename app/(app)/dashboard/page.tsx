@@ -64,12 +64,11 @@ export default function Dashboard() {
   const filter = (
     <div className="card row wrap" style={{ padding: "10px 16px", marginBottom: 12 }}>
       <Icon name="filter" />
-      {hods.length ? <div className="row wrap" role="group" aria-label="Whose mail" style={{ gap: 6 }}>
-        {[{ name: "" }, ...hods].map((h) => (
-          <button key={h.name || "all"} className={`btn sm ${hod === h.name ? "primary" : ""}`} aria-pressed={hod === h.name}
-            onClick={() => router.replace(`${path}${qs({ ...picked, hod: h.name })}`)}>{h.name || "Everyone"}</button>
-        ))}
-      </div> : null}
+      {hods.length ? <label className="row small muted">Whose mail
+        <select style={{ width: "auto" }} value={hod} onChange={(e) => router.replace(`${path}${qs({ ...picked, hod: e.target.value })}`)}>
+          <option value="">Everyone</option>{hods.map((h) => <option key={h.name} value={h.name}>{h.name}</option>)}
+        </select>
+      </label> : null}
       {simple ? dropdowns.map((f) => (
         <label key={f.id} className="row small muted">{f.label}
           <select style={{ width: "auto" }} value={picked[`cf_${f.id}`]} onChange={(e) => router.replace(`${path}${qs({ ...picked, [`cf_${f.id}`]: e.target.value })}`)}>
