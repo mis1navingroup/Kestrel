@@ -117,7 +117,7 @@ test("new tickets get the type the team would pick", () => {
   assert.equal(guessType("Wrong size received", "I got S instead of XL"), "Returns/Exchanges");
   assert.equal(guessType("Wrong Item Received", "I ordered the tank but got shorts"), "Incorrect order received");
   assert.equal(guessType("Collaboration proposal", "sponsor our event"), "Business/Partnership Inquiry");
-  assert.equal(guessType("Security alert", "A new sign-in on Windows"), null);
+  assert.equal(guessType("Security alert", "A new sign-in on Windows", ["Returns/Exchanges", "Shipping/Tracking Inquiry", "Question"]), null);
   // Navin Group: only its own types are considered; the subject wins over the quoted trail.
   const navin = ["F&F", "Insurance", "Attendance", "Mapping", "Expense", "Statutory Compliance", "Salary", "Software", "Onboarding", "Leave", "General"];
   const n = (s: string, b = "") => guessType(s, b, navin);
@@ -130,6 +130,24 @@ test("new tickets get the type the team would pick", () => {
   assert.equal(n("Mediclaim card 2026-2027"), "Insurance");
   assert.equal(n("Navin, you have a good eye", "Get salary insights. Unsubscribe"), "General");
   assert.equal(n("Where's my order?"), null);
+  // Navin Group catchall: the sender counts too, information-only mail is told apart from work.
+  const ng = ["Invoices & Billing", "Payment Follow-up", "Shipping & Containers", "Fleet & Vehicles", "Tenders & RFQs", "HR & Manpower", "Recruitment", "Tax & Compliance", "Bank & Investment Alerts", "OTPs & Portal Notifications", "Newsletters & Promotions", "Other"];
+  const g = (s: string, from = "x@client.com") => guessType(s, "", ng, from);
+  assert.equal(g("Invoice SHPL/132/26-27 Rejected", "no@ansmtp.ariba.com"), "Invoices & Billing");
+  assert.equal(g("Sent - Invoice SHPL/1146/26-27 - to Adani", "no@ansmtp.ariba.com"), "OTPs & Portal Notifications");
+  assert.equal(g("Account Balance - Daily", "alerts@kotak.bank.in"), "Bank & Investment Alerts");
+  assert.equal(g("A holiday menu from your notes?", "x@engage.canva.com"), "Newsletters & Promotions");
+  assert.equal(g("Urgent Request for Release of Pending Payment – November 2026"), "Payment Follow-up");
+  assert.equal(g("Bid # GEM/2026/B/8386870: Corrigendum issued on GeM", "x@gem.gov.in"), "Tenders & RFQs");
+  assert.equal(g("BL DRAFT : CRO FOR 1 TANKS // HAZIRA - ANTWERP"), "Shipping & Containers");
+  assert.equal(g("FITNESS renewal is due soon for Vehicle GJ05BX7601", "x@fleetx.ai"), "Fleet & Vehicles");
+  assert.equal(g("Request for Port Entry & Gate Pass – APSEZ Mundra"), "HR & Manpower");
+  assert.equal(g("Resignation letter - Satish Nayak (Lab Boy)"), "HR & Manpower");
+  assert.equal(g("Action required: Chaudhari laxmi applied for Jr.Accountant role", "x@workindia.in"), "Recruitment");
+  assert.equal(g("GST AUDIT NOTICE DOCUMENTS REQUIRED FOR FY 2023-2024"), "Tax & Compliance");
+  assert.equal(g("NFASL_EGM not filed"), "Tax & Compliance");
+  assert.equal(g("SIGNED CONTRACT: GFL/NAV GUJARAT"), null); // "Nav Gujarat" is the company, not a fund NAV
+  assert.equal(g("Spreadsheet shared with you: Incident Summary", "drive-shares-noreply@google.com"), null);
 });
 
 import { gmailAttachments } from "./ingest-text.ts";

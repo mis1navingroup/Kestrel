@@ -42,6 +42,12 @@ export type OrgSettings = {
   dashboard_types?: string[];
   /** Public website form at /contact/<organization id>. "freshdesk": each message also goes to the Freshdesk account in .env (set by the server owner, not in the app). */
   contact_form?: "on" | "freshdesk";
+  /** People whose mail can be picked on the dashboard and ticket list: emails sent or copied to any of their addresses. */
+  hods?: { name: string; emails: string[] }[];
+  /** Information-only ticket type ids: new emails of these types arrive resolved, with no notifications. */
+  auto_resolve_types?: string[];
+  /** Email domains of the team ("navingroup.in"): mail from these counts as the team's, not a customer's (a catchall inbox). */
+  team_domains?: string[];
 };
 
 /** The team's code word: a line of their own reply ends in exactly "..." (phones may turn it into "…"). Quoted emails below don't count. */

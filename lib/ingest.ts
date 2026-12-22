@@ -76,6 +76,8 @@ type IngestOpts = {
   orgId?: string;
   /** History import: start from this time instead of the checkpoint, keep tickets unassigned and send no notifications. */
   importSinceMs?: number;
+  /** History import in slices: stop before this time. */
+  importUntilMs?: number;
 };
 
 async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
@@ -93,7 +95,11 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
   // Senders this organization blocked: an address, or @domain for every address there.
   const blocked = ((await db.from("blocked_senders").select("pattern").eq("org_id", org)).data ?? []).map((b) => b.pattern as string);
 
-  const simple = !!((await db.from("organizations").select("settings").eq("id", org).single()).data?.settings as OrgSettings | undefined)?.simple_desk;
+  const settings = (await db.from("organizations").select("settings").eq("id", org).single()).data?.settings as OrgSettings | undefined;
+  const simple = !!settings?.simple_desk;
+  // The team: the inbox itself, plus every address at the organization's own domains (a catchall inbox sees colleagues' replies).
+  const teamDomains = (settings?.team_domains ?? []).map((d) => d.toLowerCase());
+  const isTeam = (e: string) => e === support || teamDomains.some((d) => e.endsWith(`@${d}`));
 
   // New email tickets go to the longest-serving active agent, if there is one (not for imported history).
   const { data: defaultAgent } = importing ? { data: null } : await db
@@ -104,7 +110,8 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
   // (duplicates are skipped by message id). Promotions and Social tabs are newsletters.
   // Gmail lists newest first, so every page is read before anything is processed oldest-first.
   const since = Math.max(0, Math.floor(checkpoint / 1000) - 60);
-  const query = `{in:inbox in:sent} -category:promotions -category:social${since ? ` after:${since}` : ""}`;
+  const until = importing && opts.importUntilMs ? Math.floor(opts.importUntilMs / 1000) : 0;
+  const query = `{in:inbox in:sent} -category:promotions -category:social${since ? ` after:${since}` : ""}${until ? ` before:${until}` : ""}`;
   const messages: GmailMessage[] = [];
   let pageToken: string | undefined;
   do {
@@ -130,18 +137,20 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
   }
   const queue = messages
     .map((m) => ({ m, ts: Date.parse(m.messageTimestamp ?? m.internalDate ?? "") || 0 }))
-    .filter((x) => x.ts > checkpoint || earlier.has(x.m.messageId))
+    .filter((x) => (x.ts > checkpoint && (!until || x.ts < until * 1000)) || earlier.has(x.m.messageId))
     .sort((a, b) => a.ts - b.ts);
 
   let created = 0, appended = 0, maxTs = checkpoint;
   for (const { m, ts } of queue) {
     maxTs = Math.max(maxTs, ts);
     const from = parseSender(m.sender ?? "");
-    const outbound = from.email === support;
-    // The team's reply goes to the customer; mail from support to support is a Freshdesk alert.
-    const counterpart = outbound ? parseSender((m.to ?? "").split(",")[0]) : from;
+    const outbound = isTeam(from.email);
+    // The team's reply goes to the customer (the first address outside the team); mail only between colleagues is not a ticket.
+    const counterpart = outbound
+      ? parseSender([...`${m.to ?? ""},${headerValue(m.payload, "to")},${headerValue(m.payload, "cc")}`.split(",")].find((x) => { const e = parseSender(x).email; return e && !isTeam(e); }) ?? "")
+      : from;
     const email = counterpart.email;
-    if (!email || email === support) continue;
+    if (!email || isTeam(email)) continue;
     if (/(no-?reply|do-?not-?reply|mailer-daemon|notifications?@)/i.test(email)) continue;
     if (isBlocked(email, blocked)) continue; // the organization's block list (Settings)
 
@@ -155,6 +164,8 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
     const ref = freshdeskRef(fullText);
     const orders = orderNumbers(`${m.subject ?? ""}\n${fullText}`);
     const sentAt = new Date(ts).toISOString();
+    // Everyone on the email (sender, To, Cc), for "whose mail" filters (a catchall inbox gets the whole company's mail).
+    const recipients = [...new Set(`${from.email} ${m.to ?? ""} ${headerValue(m.payload, "to")} ${headerValue(m.payload, "cc")}`.toLowerCase().match(/[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])].filter((x) => x !== support);
 
     // Same conversation: any message already in this Gmail thread, else the same Freshdesk ticket.
     const { data: inThread } = await db
@@ -186,12 +197,12 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
     if (!contact) continue;
 
     // Someone answered a standalone email from the team: the ticket starts with that email (from the quote), then their answer.
-    if (!ticketId && !outbound && quote.quoted && quote.header && quoteSender(quote.header) === support) {
+    if (!ticketId && !outbound && quote.quoted && quote.header && isTeam(quoteSender(quote.header) ?? "")) {
       const at = quoteDate(quote.header, new Date(ts)) ?? new Date(ts - 60_000);
       const t = await createTicket(db, {
         subject: (m.subject || "(no subject)").replace(/^((re|fw|fwd)\s*:\s*)+/i, ""), body: cleanBody(quote.quoted), contact_id: contact.id, channel: "email",
         assignee_id: defaultAgent?.id ?? null, from_email: support, org_id: org, status: "open", direction: "outbound", recovered: true,
-        external_ref: ref, order_numbers: orders, quiet: true, created_at: at.toISOString(),
+        external_ref: ref, order_numbers: orders, quiet: true, created_at: at.toISOString(), recipients,
         gmail: { thread_id: m.threadId, message_id: m.messageId, sent_at: at.toISOString(), to: email },
       });
       ticketId = t.id;
@@ -205,7 +216,7 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
       const t = await createTicket(db, {
         subject: (m.subject || "(no subject)").replace(/^((re|fw|fwd)\s*:\s*)+/i, ""), body: cleanBody(quote.quoted), contact_id: contact.id, channel: "email",
         assignee_id: defaultAgent?.id ?? null, from_email: email, org_id: org, status: "open", recovered: true,
-        external_ref: ref, order_numbers: orders, quiet: importing, ...(importing ? { created_at: at.toISOString() } : {}),
+        external_ref: ref, order_numbers: orders, quiet: importing, ...(importing ? { created_at: at.toISOString() } : {}), recipients,
         gmail: { thread_id: m.threadId, message_id: m.messageId, sent_at: at.toISOString(), to: support },
       });
       ticketId = t.id;
@@ -214,12 +225,13 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
 
     if (ticketId) {
       const { data: ticket } = await db
-        .from("tickets").select("id, ticket_number, subject, status, assignee_id, first_responded_at, external_ref, order_numbers, last_customer_msg_at, thread_closed_at, channel, priority, resolution_due_at").eq("id", ticketId).single();
+        .from("tickets").select("id, ticket_number, subject, status, assignee_id, first_responded_at, external_ref, order_numbers, last_customer_msg_at, thread_closed_at, channel, priority, resolution_due_at, recipients").eq("id", ticketId).single();
       if (!ticket) continue;
       let reopened = false;
       const patch: Record<string, unknown> = {
         gmail_last_message_id: m.messageId,
         order_numbers: [...new Set([...(ticket.order_numbers ?? []), ...orders])],
+        recipients: [...new Set([...(ticket.recipients ?? []), ...recipients])],
         ...(ticket.external_ref || !ref ? {} : { external_ref: ref }),
       };
       if (outbound) {
@@ -274,7 +286,7 @@ async function ingest(opts: IngestOpts, inbox: Inbox): Promise<IngestResult> {
         subject: (m.subject || "(no subject)").replace(/^((re|fw|fwd)\s*:\s*)+/i, ""), body: bodyText, contact_id: contact.id, channel: "email",
         assignee_id: defaultAgent?.id ?? null, from_email: from.email, org_id: org,
         status: "open", direction: outbound ? "outbound" : "inbound",
-        external_ref: ref, order_numbers: orders, quiet: importing,
+        external_ref: ref, order_numbers: orders, quiet: importing, recipients,
         ...(importing ? { created_at: sentAt } : {}),
         gmail: { thread_id: m.threadId, message_id: m.messageId, sent_at: sentAt, to: outbound ? email : (m.to ?? support), attachments: files },
       });

@@ -11,3 +11,4 @@ test-composio.mjs
 
 .vercel
 desktop/dist
+add-admin.mjs

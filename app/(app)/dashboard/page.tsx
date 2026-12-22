@@ -20,7 +20,12 @@ export default function Dashboard() {
   // Simple desk: boxes per ticket type, filtered by the organization's own dropdown fields instead of the source.
   const simple = !!l?.org.settings.simple_desk;
   const dropdowns = simple ? l!.fields.filter((f) => f.kind === "dropdown") : [];
-  const picked: Record<string, string> = simple ? Object.fromEntries(dropdowns.map((f) => [`cf_${f.id}`, sp.get(`cf_${f.id}`) ?? ""])) : { channel };
+  // Organizations with a people list (Settings) can pick one person's mail: sent by, to or copied to them.
+  const hods = l?.org.settings.hods ?? [];
+  const hod = sp.get("hod") ?? "";
+  const picked: Record<string, string> = { ...(simple ? Object.fromEntries(dropdowns.map((f) => [`cf_${f.id}`, sp.get(`cf_${f.id}`) ?? ""])) : { channel }), ...(hods.length ? { hod } : {}) };
+  // Boxes per ticket type: simple desk, or any organization that picked its dashboard types.
+  const byType = simple || !!l?.org.settings.dashboard_types?.length;
   const d = useApi<Any>(!l ? null : `/api/dashboard${qs({ day_start: dayStart.toISOString(), ...picked, v: version })}`);
   useTitle(<span className="t">{workload ? "Agent workload" : "Dashboard"}</span>, [workload]);
 
@@ -59,6 +64,12 @@ export default function Dashboard() {
   const filter = (
     <div className="card row wrap" style={{ padding: "10px 16px", marginBottom: 12 }}>
       <Icon name="filter" />
+      {hods.length ? <div className="row wrap" role="group" aria-label="Whose mail" style={{ gap: 6 }}>
+        {[{ name: "" }, ...hods].map((h) => (
+          <button key={h.name || "all"} className={`btn sm ${hod === h.name ? "primary" : ""}`} aria-pressed={hod === h.name}
+            onClick={() => router.replace(`${path}${qs({ ...picked, hod: h.name })}`)}>{h.name || "Everyone"}</button>
+        ))}
+      </div> : null}
       {simple ? dropdowns.map((f) => (
         <label key={f.id} className="row small muted">{f.label}
           <select style={{ width: "auto" }} value={picked[`cf_${f.id}`]} onChange={(e) => router.replace(`${path}${qs({ ...picked, [`cf_${f.id}`]: e.target.value })}`)}>
@@ -66,12 +77,12 @@ export default function Dashboard() {
           </select>
         </label>
       )) : <label className="row small muted">Source
-        <select style={{ width: "auto" }} value={channel} onChange={(e) => router.replace(`${path}${qs({ channel: e.target.value })}`)}>
+        <select style={{ width: "auto" }} value={channel} onChange={(e) => router.replace(`${path}${qs({ ...picked, channel: e.target.value })}`)}>
           <option value="">All sources</option>
           {l?.channels.map((c) => <option key={c} value={c}>{cap(c)}</option>)}
         </select>
       </label>}
-      {simple && !workload && l!.me.role === "admin" ? <button className="btn sm" style={{ marginLeft: "auto" }} onClick={chooseTypes}><Icon name="settings" />Choose types</button> : null}
+      {byType && !workload && l!.me.role === "admin" ? <button className="btn sm" style={{ marginLeft: "auto" }} onClick={chooseTypes}><Icon name="settings" />Choose types</button> : null}
     </div>
   );
 
@@ -113,7 +124,7 @@ export default function Dashboard() {
     body = (
       <>
         <div className="kpis">
-          {simple ? typeBoxes() : KPIS.map(([label, view]) => (
+          {byType ? typeBoxes() : KPIS.map(([label, view]) => (
             <Link key={view} className={`card kpi ${kpis[view] ? "" : "zero"}`} href={ticketLink({ view, ...(view === "duetoday" ? { day_end: new Date(t0 + 86_400_000).toISOString() } : {}) })}>
               <div>{label}</div><div className="n">{kpis[view]}</div>
             </Link>

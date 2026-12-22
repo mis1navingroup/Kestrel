@@ -1,6 +1,6 @@
 // Builds the ticket list query from URL filters (list page and CSV export share it).
 import { HttpError, type Ctx } from "@/lib/api";
-import { PRIORITIES, STATUSES, UNRESOLVED, VIEWS, PER_PAGE } from "@/lib/tickets";
+import { PRIORITIES, STATUSES, UNRESOLVED, VIEWS, PER_PAGE, type OrgSettings } from "@/lib/tickets";
 
 export const TICKET_COLUMNS =
   "id, ticket_number, subject, status, priority, channel, assignee_id, group_id, type_id, created_at, updated_at, " +
@@ -14,11 +14,18 @@ const iso = (v: string | null, field: string) => {
 };
 
 /** Custom fields: cf_<field id>=value (dropdowns take several, comma-separated; text matches part of the value). */
-export async function customFilters(db: Ctx["db"], sp: URLSearchParams) {
+export async function customFilters(db: Ctx["db"], sp: URLSearchParams, orgId?: string) {
   const cf = [...sp.keys()].filter((k) => k.startsWith("cf_") && sp.get(k)?.trim());
   const defs = cf.length ? (await db.from("ticket_fields").select("id, kind")).data ?? [] : [];
+  // hod=<name>: mail sent by, to or copied to any address of that person (the organization's settings list them).
+  const hodName = sp.get("hod")?.trim();
+  const hod = hodName && orgId
+    ? ((await db.from("organizations").select("settings").eq("id", orgId).single()).data?.settings as OrgSettings | undefined)?.hods?.find((h) => h.name === hodName)
+    : undefined;
+  if (hodName && !hod) throw new HttpError(400, `No one called "${hodName}" in this organization's people list`);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the filter chain changes builder types as it goes
   return (q: any) => {
+    if (hod) q = q.overlaps("recipients", hod.emails.map((e) => e.toLowerCase()));
     for (const k of cf) {
       const f = defs.find((x: { id: string }) => x.id === k.slice(3));
       if (!f) continue;
@@ -80,7 +87,7 @@ export async function ticketQuery(ctx: Ctx, sp: URLSearchParams, { paged }: { pa
     if (from) q = q.gte(col, from);
     if (to) q = q.lt(col, to);
   }
-  q = (await customFilters(ctx.db, sp))(q);
+  q = (await customFilters(ctx.db, sp, ctx.me.org_id))(q);
   const since = iso(sp.get("created_after"), "created_after");
   if (since) q = q.gte("created_at", since);
 

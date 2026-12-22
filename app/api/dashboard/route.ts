@@ -4,7 +4,7 @@ import { UNRESOLVED } from "@/lib/tickets";
 
 // GET /api/dashboard?day_start=<local midnight ISO>&channel=&cf_<field id>=
 // Counts come from the database; the browser buckets timestamps into its own time zone.
-export const GET = route(async (req, { db }) => {
+export const GET = route(async (req, { db, me }) => {
   const sp = new URL(req.url).searchParams;
   const dayStartRaw = sp.get("day_start");
   if (!dayStartRaw || Number.isNaN(Date.parse(dayStartRaw))) throw new HttpError(400, "day_start is required");
@@ -13,7 +13,7 @@ export const GET = route(async (req, { db }) => {
   const yesterday = new Date(dayStart.getTime() - 86_400_000).toISOString();
   const now = new Date().toISOString();
   const channel = sp.get("channel");
-  const custom = await customFilters(db, sp);
+  const custom = await customFilters(db, sp, me.org_id);
 
   const base = () => {
     const q = db.from("tickets").select("id", { count: "exact", head: true }).in("status", UNRESOLVED);

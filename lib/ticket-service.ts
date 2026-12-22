@@ -1,7 +1,7 @@
 // Server-side ticket operations used by the API, Gmail ingestion and the AI
 // chat handover. Works with either the signed-in client or the admin client.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { classifyPriority, dueDates, type Priority } from "@/lib/tickets";
+import { classifyPriority, dueDates, type OrgSettings, type Priority } from "@/lib/tickets";
 import { composioExecute, composioUpload, type ComposioCreds } from "@/lib/composio";
 import { guessPlace } from "@/lib/place-guess";
 import { guessType } from "@/lib/ticket-type-guess";
@@ -43,6 +43,8 @@ export type NewTicket = {
   quiet?: boolean;
   /** The first message was rebuilt from a quote (its own email never reached Gmail). */
   recovered?: boolean;
+  /** Everyone the email was addressed to (To and Cc), for "sent to" filters. */
+  recipients?: string[];
 };
 
 /** Creates the ticket, its first customer message, the "created" event and notifications. */
@@ -57,8 +59,14 @@ export async function createTicket(db: Db, t: NewTicket) {
     let q = db.from("ticket_types").select("id, name");
     if (t.org_id) q = q.eq("org_id", t.org_id);
     const types = (await q).data ?? [];
-    const guessed = guessType(t.subject, t.body, types.map((x) => x.name));
+    const guessed = guessType(t.subject, t.body, types.map((x) => x.name), t.from_email);
     typeId = types.find((x) => x.name === guessed)?.id ?? null;
+  }
+  // Information-only types (bank alerts, OTPs, newsletters) arrive resolved and tell nobody.
+  let fyi = false;
+  if (typeId && !outbound && t.org_id && !t.status?.match(/^(resolved|closed)$/)) {
+    const settings = (await db.from("organizations").select("settings").eq("id", t.org_id).single()).data?.settings as OrgSettings | undefined;
+    fyi = !!settings?.auto_resolve_types?.includes(typeId);
   }
   // Location and Zone, for organizations that have those fields.
   let fq = db.from("ticket_fields").select("id, label, kind, options").eq("kind", "dropdown").in("label", ["Location", "Zone"]);
@@ -74,7 +82,9 @@ export async function createTicket(db: Db, t: NewTicket) {
       contact_id: t.contact_id,
       channel: t.channel,
       priority,
-      status: t.status || "open",
+      status: fyi ? "resolved" : t.status || "open",
+      ...(fyi ? { resolved_at: createdAt.toISOString() } : {}),
+      recipients: [...new Set((t.recipients ?? []).map((x) => x.toLowerCase()))],
       assignee_id: t.assignee_id || null,
       group_id: t.group_id || null,
       type_id: typeId,
@@ -115,7 +125,7 @@ export async function createTicket(db: Db, t: NewTicket) {
     detail: { via: t.channel },
     created_at: createdAt.toISOString(),
   });
-  if (!t.quiet) await notify(db, ticket.assignee_id ? [ticket.assignee_id] : "all", {
+  if (!t.quiet && !fyi) await notify(db, ticket.assignee_id ? [ticket.assignee_id] : "all", {
     ticket_id: ticket.id,
     type: "new_ticket",
     title: `New ticket #${ticket.ticket_number}${t.from_email && t.direction !== "outbound" ? ` from ${t.from_email}` : ""}`,

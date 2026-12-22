@@ -7,7 +7,7 @@ import { api, useApi, Icon, Avatar, Loading, ErrorBox, Empty, download, plural, 
 import { useUI, useTitle } from "@/components/shell";
 import { VIEWS, SORTS, PER_PAGE, slaLabel, isUnresolved, dateWindow } from "@/lib/tickets";
 
-const FILTER_KEYS = ["view", "agent", "group", "status", "priority", "type", "channel", "tag", "company", "created", "closed", "resolved", "rdue", "frdue", "q", "contact"] as const;
+const FILTER_KEYS = ["view", "agent", "group", "status", "priority", "type", "channel", "tag", "company", "created", "closed", "resolved", "rdue", "frdue", "q", "contact", "hod"] as const;
 
 // Freshdesk's date filters. The URL keeps the choice ("today", "7"…); the API gets absolute times.
 const DATE_FILTERS = [
@@ -143,6 +143,7 @@ export default function Tickets() {
         <div className="row between"><h3>Filters</h3><button type="button" className="btn sm ghost" onClick={() => router.push("/tickets")}>Reset</button></div>
         <div className="searchbox"><Icon name="search" /><input name="q" type="search" defaultValue={params.q ?? ""} placeholder="Subject, #number or contact" aria-label="Search tickets" /></div>
         <label className="field">View<select name="view" defaultValue={view}>{Object.entries(VIEWS).filter(([k]) => !simple || k === "unresolved" || k === "sent" || k === view).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {l?.org.settings.hods?.length ? <label className="field">Whose mail<select name="hod" defaultValue={params.hod ?? ""}><option value="">Everyone</option>{l.org.settings.hods.map((h) => <option key={h.name} value={h.name}>{h.name}</option>)}</select></label> : null}
         <Multi name="agent" label="Agents" any="Any agent" value={params.agent} options={[["none", "Unassigned"], ...(l?.agents ?? []).map((a) => [a.id, a.full_name || a.email] as [string, string])]} />
         <Multi name="group" label="Groups" any="Any group" value={params.group} options={[["none", "No group"], ...(l?.groups ?? []).map((g) => [g.id, g.name] as [string, string])]} />
         {DATE_FILTERS.filter(([k]) => !simple || k === "created").map(([k, , label, kind]) => <label key={k} className="field">{label}<select name={k} defaultValue={params[k] ?? ""}><option value="">Any time</option>
